@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { BobbinRenderer } from "../bobbin/BobbinRenderer";
 import { BobbinSystem } from "../bobbin/BobbinSystem";
 import { evaluateSeamPattern, SEAM_PATTERNS, type SeamPatternProgress } from "../bobbin/SeamPatterns";
+import { SpoolManager, type SpoolSnapshot } from "../bobbin/SpoolManager";
 import { DEFAULT_THREAD_NODES, SANCTUM_BOUNDS, type BobbinSnapshot } from "../bobbin/types";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
@@ -11,6 +12,12 @@ import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
 
 const MAX_DISPLAY_LIVES = 3;
+const SPOOL_MAX_THREAD = 1400;
+const SPOOL_PATTERN_BONUS = 360;
+const SPOOL_BAR_X = 562;
+const SPOOL_BAR_Y = 50;
+const SPOOL_BAR_WIDTH = 132;
+const SPOOL_BAR_HEIGHT = 12;
 
 interface MoveKeys {
   up: Phaser.Input.Keyboard.Key;
@@ -25,11 +32,16 @@ interface MoveKeys {
 
 export class GameplayScene extends Phaser.Scene {
   private scoreText?: Phaser.GameObjects.Text;
+  private spoolText?: Phaser.GameObjects.Text;
+  private spoolBar?: Phaser.GameObjects.Graphics;
   private statusText?: Phaser.GameObjects.Text;
   private lifePips: Phaser.GameObjects.Graphics[] = [];
   private renderLayer?: CanvasRenderLayer;
   private bobbinSystem?: BobbinSystem;
   private bobbinRenderer?: BobbinRenderer;
+  private spoolManager?: SpoolManager;
+  private lastWoundDistance = 0;
+  private depletionBannerTimer = 0;
   private patternIndex = 0;
   private patternsCompleted = 0;
   private completionBannerTimer = 0;
@@ -72,9 +84,9 @@ export class GameplayScene extends Phaser.Scene {
       })
       .setOrigin(0, 0.5);
 
-    // Lives pips centered in the HUD.
+    // Lives pips positioned slightly left of center to make room for the spool meter.
     this.add
-      .text(CENTER_X - 72, 50, "LIVES", {
+      .text(CENTER_X - 188, 50, "LIVES", {
         color: UI_COLORS.textMuted,
         fontFamily: UI_FONT_FAMILY,
         fontSize: "12px",
@@ -84,9 +96,28 @@ export class GameplayScene extends Phaser.Scene {
 
     for (let i = 0; i < MAX_DISPLAY_LIVES; i += 1) {
       const pip = this.add.graphics();
-      pip.setPosition(CENTER_X - 10 + i * 28, 50);
+      pip.setPosition(CENTER_X - 130 + i * 26, 50);
       this.lifePips.push(pip);
     }
+
+    // Spool resource gauge inside the top HUD bar.
+    this.add
+      .text(SPOOL_BAR_X - 54, SPOOL_BAR_Y, "SPOOL", {
+        color: UI_COLORS.textMuted,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0.5);
+    this.spoolBar = this.add.graphics();
+    this.spoolText = this.add
+      .text(SPOOL_BAR_X + SPOOL_BAR_WIDTH + 8, SPOOL_BAR_Y, "100%", {
+        color: UI_COLORS.textTeal,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "13px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0.5);
 
     const pauseGame = () => {
       if (stateManager.currentState !== "playing") {
@@ -134,11 +165,19 @@ export class GameplayScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(8);
 
-    // Initialize player-controlled Bobbin and multi-node weaving system.
+    // Initialize player-controlled Bobbin, spool resources, and multi-node weaving system.
     this.patternIndex = 0;
     this.patternsCompleted = 0;
     this.completionBannerTimer = 0;
+    this.depletionBannerTimer = 0;
+    this.lastWoundDistance = 0;
     this.lastCompletedName = "";
+    this.spoolManager = new SpoolManager({
+      maxThread: SPOOL_MAX_THREAD,
+      drainRate: 1,
+      lowThreshold: 0.25,
+    });
+    this.updateSpoolHud(this.spoolManager.getSnapshot());
 
     this.bobbinSystem = new BobbinSystem(DEFAULT_THREAD_NODES, {
       bounds: SANCTUM_BOUNDS,
@@ -232,6 +271,10 @@ export class GameplayScene extends Phaser.Scene {
 
           this.bobbinSystem?.clearLinks();
           this.patternIndex = (this.patternIndex + 1) % SEAM_PATTERNS.length;
+          this.spoolManager?.restore(SPOOL_PATTERN_BONUS);
+          if (this.spoolManager) {
+            this.updateSpoolHud(this.spoolManager.getSnapshot());
+          }
         }
       } else if (result.type === "cancelled") {
         const pos = this.bobbinSystem?.getSnapshot().position;
@@ -287,6 +330,9 @@ export class GameplayScene extends Phaser.Scene {
       this.bobbinRenderer?.destroy();
       this.bobbinRenderer = undefined;
       this.bobbinSystem = undefined;
+      this.spoolManager = undefined;
+      this.spoolBar = undefined;
+      this.spoolText = undefined;
       this.renderLayer?.destroy();
       this.renderLayer = undefined;
       this.moveKeys = undefined;
@@ -300,6 +346,9 @@ export class GameplayScene extends Phaser.Scene {
     if (this.completionBannerTimer > 0) {
       this.completionBannerTimer = Math.max(0, this.completionBannerTimer - dt);
     }
+    if (this.depletionBannerTimer > 0) {
+      this.depletionBannerTimer = Math.max(0, this.depletionBannerTimer - dt);
+    }
 
     if (this.bobbinSystem && this.bobbinRenderer && this.moveKeys) {
       const moveX =
@@ -309,11 +358,36 @@ export class GameplayScene extends Phaser.Scene {
         (this.moveKeys.down.isDown || this.moveKeys.s.isDown ? 1 : 0) -
         (this.moveKeys.up.isDown || this.moveKeys.w.isDown ? 1 : 0);
 
-      const snapshot = this.bobbinSystem.update(dt, { moveX, moveY });
-      const activePattern = SEAM_PATTERNS[this.patternIndex];
-      const progress = evaluateSeamPattern(activePattern, snapshot.links);
-      this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0, progress);
-      this.updateThreadStatus(snapshot, progress);
+      let snapshot = this.bobbinSystem.update(dt, { moveX, moveY });
+
+      if (this.spoolManager) {
+        const woundDelta = Math.max(0, snapshot.totalWoundDistance - this.lastWoundDistance);
+        this.lastWoundDistance = snapshot.totalWoundDistance;
+
+        if (woundDelta > 0) {
+          const depletedNow = this.spoolManager.consume(woundDelta);
+          if (depletedNow) {
+            this.bobbinSystem.cancelActiveThread();
+            snapshot = this.bobbinSystem.getSnapshot();
+            this.renderLayer?.emitBurst(snapshot.position.x, snapshot.position.y, UI_COLORS.accentRose, 22);
+            this.depletionBannerTimer = 2.0;
+
+            const session = getGameSession(this.registry);
+            session.loseLife();
+            if (!session.getSnapshot().isGameOver) {
+              this.spoolManager.refill();
+            }
+          }
+        }
+
+        const spoolSnapshot = this.spoolManager.getSnapshot();
+        this.updateSpoolHud(spoolSnapshot);
+
+        const activePattern = SEAM_PATTERNS[this.patternIndex];
+        const progress = evaluateSeamPattern(activePattern, snapshot.links);
+        this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0, progress);
+        this.updateThreadStatus(snapshot, progress, spoolSnapshot);
+      }
     }
 
     if (telemetry && this.showTelemetry) {
@@ -321,20 +395,74 @@ export class GameplayScene extends Phaser.Scene {
     }
   }
 
-  private updateThreadStatus(snapshot: BobbinSnapshot, progress: SeamPatternProgress): void {
+  private updateSpoolHud(spool: SpoolSnapshot): void {
+    const bar = this.spoolBar;
+    if (!bar) {
+      return;
+    }
+
+    const fillColor = spool.isLow || spool.isDepleted
+      ? UI_COLORS.accentRose
+      : spool.ratio < 0.45
+        ? UI_COLORS.accentGold
+        : UI_COLORS.accentTeal;
+
+    bar.clear();
+    bar.fillStyle(UI_COLORS.bgDeep, 0.92);
+    bar.fillRoundedRect(SPOOL_BAR_X, SPOOL_BAR_Y - SPOOL_BAR_HEIGHT / 2, SPOOL_BAR_WIDTH, SPOOL_BAR_HEIGHT, 6);
+
+    const fillWidth = Math.max(0, Math.round(SPOOL_BAR_WIDTH * spool.ratio));
+    if (fillWidth > 0) {
+      bar.fillStyle(fillColor, 0.95);
+      bar.fillRoundedRect(SPOOL_BAR_X, SPOOL_BAR_Y - SPOOL_BAR_HEIGHT / 2, fillWidth, SPOOL_BAR_HEIGHT, 6);
+    }
+
+    bar.lineStyle(1.2, spool.isLow ? UI_COLORS.accentRose : UI_COLORS.borderSubtle, 0.95);
+    bar.strokeRoundedRect(SPOOL_BAR_X, SPOOL_BAR_Y - SPOOL_BAR_HEIGHT / 2, SPOOL_BAR_WIDTH, SPOOL_BAR_HEIGHT, 6);
+
+    const pct = Math.round(spool.ratio * 100);
+    this.spoolText?.setText(`${pct}%`);
+    this.spoolText?.setColor(
+      spool.isLow || spool.isDepleted
+        ? "#f0a090"
+        : spool.ratio < 0.45
+          ? UI_COLORS.textGold
+          : UI_COLORS.textTeal,
+    );
+  }
+
+  private updateThreadStatus(
+    snapshot: BobbinSnapshot,
+    progress: SeamPatternProgress,
+    spool: SpoolSnapshot,
+  ): void {
     if (!this.statusText || !this.bobbinSystem) {
+      return;
+    }
+
+    if (this.depletionBannerTimer > 0) {
+      this.statusText.setText("Spool depleted! -1 Life · Thread spool rewound");
+      this.statusText.setColor("#f0a090");
       return;
     }
 
     if (this.completionBannerTimer > 0) {
       this.statusText.setText(
-        `Seam Complete: ${this.lastCompletedName}! · Next: ${progress.pattern.name} (${this.patternsCompleted} woven)`,
+        `Seam Complete: ${this.lastCompletedName}! +${SPOOL_PATTERN_BONUS} thread · Next: ${progress.pattern.name}`,
       );
       this.statusText.setColor(UI_COLORS.textGold);
       return;
     }
 
     const patternPrefix = `${progress.pattern.name} (${progress.completedCount}/${progress.totalCount})`;
+
+    if (spool.isLow) {
+      this.statusText.setText(
+        `${patternPrefix} · Low spool (${Math.round(spool.ratio * 100)}%) — complete seam to restore thread!`,
+      );
+      this.statusText.setColor("#f0a090");
+      return;
+    }
 
     if (snapshot.activeAnchorId) {
       const anchor = this.bobbinSystem.getNodeById(snapshot.activeAnchorId);
