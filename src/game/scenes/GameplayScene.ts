@@ -1,13 +1,14 @@
 import Phaser from "phaser";
 import { BobbinRenderer } from "../bobbin/BobbinRenderer";
 import { BobbinSystem } from "../bobbin/BobbinSystem";
-import { evaluateSeamPattern, SEAM_PATTERNS, type SeamPatternProgress } from "../bobbin/SeamPatterns";
+import { evaluateSeamPattern, type SeamPatternProgress } from "../bobbin/SeamPatterns";
 import { SpoolManager, type SpoolSnapshot } from "../bobbin/SpoolManager";
-import { DEFAULT_THREAD_NODES, SANCTUM_BOUNDS, type BobbinSnapshot } from "../bobbin/types";
+import { SANCTUM_BOUNDS, type BobbinSnapshot } from "../bobbin/types";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { PlayerInputController } from "../input/PlayerInputController";
+import { getLevelByIndex, type LevelDefinition } from "../levels/levels";
 import { SandSpoutRenderer } from "../world/SandSpoutRenderer";
 import { SandSpoutSystem } from "../world/SandSpoutSystem";
 import { createButton } from "../ui/createButton";
@@ -15,7 +16,6 @@ import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
 
 const MAX_DISPLAY_LIVES = 3;
-const SPOOL_MAX_THREAD = 1400;
 const SPOOL_PATTERN_BONUS = 360;
 const SPOOL_BAR_X = 562;
 const SPOOL_BAR_Y = 50;
@@ -35,6 +35,7 @@ interface MoveKeys {
 
 export class GameplayScene extends Phaser.Scene {
   private scoreText?: Phaser.GameObjects.Text;
+  private levelText?: Phaser.GameObjects.Text;
   private spoolText?: Phaser.GameObjects.Text;
   private spoolBar?: Phaser.GameObjects.Graphics;
   private statusText?: Phaser.GameObjects.Text;
@@ -42,6 +43,8 @@ export class GameplayScene extends Phaser.Scene {
   private renderLayer?: CanvasRenderLayer;
   private bobbinSystem?: BobbinSystem;
   private bobbinRenderer?: BobbinRenderer;
+  private currentLevelIndex = 0;
+  private currentLevel: LevelDefinition = getLevelByIndex(0);
   private inputController?: PlayerInputController;
   private pointerReticle?: Phaser.GameObjects.Graphics;
   private spoolManager?: SpoolManager;
@@ -51,8 +54,6 @@ export class GameplayScene extends Phaser.Scene {
   private hazardBannerText = "";
   private lastWoundDistance = 0;
   private depletionBannerTimer = 0;
-  private patternIndex = 0;
-  private patternsCompleted = 0;
   private completionBannerTimer = 0;
   private lastCompletedName = "";
   private moveKeys?: MoveKeys;
@@ -165,8 +166,18 @@ export class GameplayScene extends Phaser.Scene {
       floorGrid.lineBetween(left, y, right, y);
     }
 
+    this.levelText = this.add
+      .text(68, 128, "", {
+        color: UI_COLORS.textGold,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0.5)
+      .setDepth(8);
+
     this.statusText = this.add
-      .text(CENTER_X, 128, "Move to node A or B · Press Space to anchor", {
+      .text(CENTER_X + 36, 128, "", {
         color: UI_COLORS.textSecondary,
         fontFamily: UI_FONT_FAMILY,
         fontSize: "14px",
@@ -174,40 +185,23 @@ export class GameplayScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(8);
 
-    // Initialize player-controlled Bobbin, spool resources, and multi-node weaving system.
-    this.patternIndex = 0;
-    this.patternsCompleted = 0;
+    // Initialize Level 1 (calm introductory single-screen puzzle, no active desert winds).
+    this.currentLevelIndex = 0;
     this.completionBannerTimer = 0;
     this.depletionBannerTimer = 0;
     this.hazardBannerTimer = 0;
     this.hazardBannerText = "";
     this.lastWoundDistance = 0;
     this.lastCompletedName = "";
-    this.spoolManager = new SpoolManager({
-      maxThread: SPOOL_MAX_THREAD,
-      drainRate: 1,
-      lowThreshold: 0.25,
-    });
-    this.updateSpoolHud(this.spoolManager.getSnapshot());
 
-    this.bobbinSystem = new BobbinSystem(DEFAULT_THREAD_NODES, {
-      bounds: SANCTUM_BOUNDS,
-      moveSpeed: 295,
-      accel: 1900,
-      friction: 11,
-      grabRadius: 48,
-      maxThreadLength: 560,
-      chainLinks: true,
-    });
-    this.bobbinRenderer = new BobbinRenderer(this, this.bobbinSystem, 6);
     this.inputController = new PlayerInputController({
       bounds: SANCTUM_BOUNDS,
       arrivalRadius: 10,
     });
     this.pointerReticle = this.add.graphics().setDepth(5);
     this.input.mouse?.disableContextMenu();
-    this.spoutSystem = new SandSpoutSystem(SANCTUM_BOUNDS);
     this.spoutRenderer = new SandSpoutRenderer(this, 7);
+    this.loadLevel(this.currentLevelIndex);
 
     // Background animation & particle layer (preview bobbin disabled).
     this.renderLayer = new CanvasRenderLayer(this, { depth: 4, showPreviewBobbin: false });
@@ -276,24 +270,19 @@ export class GameplayScene extends Phaser.Scene {
         this.renderLayer?.emitBurst(midX, midY, UI_COLORS.accentTeal, 18);
         session.awardPoints(25);
 
-        const activePattern = SEAM_PATTERNS[this.patternIndex];
+        const activePattern = this.currentLevel.pattern;
         const progress = evaluateSeamPattern(activePattern, this.bobbinSystem?.getLinks() ?? []);
         if (progress.isComplete) {
-          this.patternsCompleted += 1;
-          this.lastCompletedName = activePattern.name;
-          this.completionBannerTimer = 2.4;
+          this.lastCompletedName = `${this.currentLevel.name} (${activePattern.name})`;
+          this.completionBannerTimer = 2.6;
           session.awardPoints(activePattern.bonusPoints);
 
           for (const node of this.bobbinSystem?.getNodes() ?? []) {
             this.renderLayer?.emitBurst(node.x, node.y, UI_COLORS.accentGold, 14);
           }
 
-          this.bobbinSystem?.clearLinks();
-          this.patternIndex = (this.patternIndex + 1) % SEAM_PATTERNS.length;
-          this.spoolManager?.restore(SPOOL_PATTERN_BONUS);
-          if (this.spoolManager) {
-            this.updateSpoolHud(this.spoolManager.getSnapshot());
-          }
+          this.currentLevelIndex += 1;
+          this.loadLevel(this.currentLevelIndex);
         }
       } else if (result.type === "cancelled") {
         const pos = this.bobbinSystem?.getSnapshot().position;
@@ -409,6 +398,7 @@ export class GameplayScene extends Phaser.Scene {
       this.spoutSystem = undefined;
       this.spoolManager = undefined;
       this.spoolBar = undefined;
+      this.levelText = undefined;
       this.spoolText = undefined;
       this.renderLayer?.destroy();
       this.renderLayer = undefined;
@@ -509,7 +499,7 @@ export class GameplayScene extends Phaser.Scene {
         const spoolSnapshot = this.spoolManager.getSnapshot();
         this.updateSpoolHud(spoolSnapshot);
 
-        const activePattern = SEAM_PATTERNS[this.patternIndex];
+        const activePattern = this.currentLevel.pattern;
         const progress = evaluateSeamPattern(activePattern, snapshot.links);
         this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0, progress);
         this.updateThreadStatus(snapshot, progress, spoolSnapshot);
@@ -519,6 +509,35 @@ export class GameplayScene extends Phaser.Scene {
     if (telemetry && this.showTelemetry) {
       this.telemetryText?.setText(`${telemetry.fps} FPS · ${telemetry.particleCount} pts`);
     }
+  }
+
+  private loadLevel(index: number): void {
+    const level = getLevelByIndex(index);
+    this.currentLevel = level;
+    this.lastWoundDistance = 0;
+    this.inputController?.reset();
+
+    this.bobbinRenderer?.destroy();
+    this.bobbinSystem = new BobbinSystem(level.nodes, {
+      bounds: SANCTUM_BOUNDS,
+      moveSpeed: 295,
+      accel: 1900,
+      friction: 11,
+      grabRadius: 50,
+      maxThreadLength: 560,
+      chainLinks: true,
+    });
+    this.bobbinRenderer = new BobbinRenderer(this, this.bobbinSystem, 6);
+
+    this.spoolManager = new SpoolManager({
+      maxThread: level.spoolMax,
+      drainRate: 1,
+      lowThreshold: 0.25,
+    });
+    this.updateSpoolHud(this.spoolManager.getSnapshot());
+
+    this.spoutSystem = new SandSpoutSystem(SANCTUM_BOUNDS, level.spouts);
+    this.levelText?.setText(`LVL ${level.number} · ${level.name.toUpperCase()}`);
   }
 
   private drawPointerReticle(elapsed: number): void {
