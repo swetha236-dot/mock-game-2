@@ -8,6 +8,8 @@ import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { PlayerInputController } from "../input/PlayerInputController";
+import { SandSpoutRenderer } from "../world/SandSpoutRenderer";
+import { SandSpoutSystem } from "../world/SandSpoutSystem";
 import { createButton } from "../ui/createButton";
 import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
@@ -43,6 +45,10 @@ export class GameplayScene extends Phaser.Scene {
   private inputController?: PlayerInputController;
   private pointerReticle?: Phaser.GameObjects.Graphics;
   private spoolManager?: SpoolManager;
+  private spoutSystem?: SandSpoutSystem;
+  private spoutRenderer?: SandSpoutRenderer;
+  private hazardBannerTimer = 0;
+  private hazardBannerText = "";
   private lastWoundDistance = 0;
   private depletionBannerTimer = 0;
   private patternIndex = 0;
@@ -173,6 +179,8 @@ export class GameplayScene extends Phaser.Scene {
     this.patternsCompleted = 0;
     this.completionBannerTimer = 0;
     this.depletionBannerTimer = 0;
+    this.hazardBannerTimer = 0;
+    this.hazardBannerText = "";
     this.lastWoundDistance = 0;
     this.lastCompletedName = "";
     this.spoolManager = new SpoolManager({
@@ -198,6 +206,8 @@ export class GameplayScene extends Phaser.Scene {
     });
     this.pointerReticle = this.add.graphics().setDepth(5);
     this.input.mouse?.disableContextMenu();
+    this.spoutSystem = new SandSpoutSystem(SANCTUM_BOUNDS);
+    this.spoutRenderer = new SandSpoutRenderer(this, 7);
 
     // Background animation & particle layer (preview bobbin disabled).
     this.renderLayer = new CanvasRenderLayer(this, { depth: 4, showPreviewBobbin: false });
@@ -394,6 +404,9 @@ export class GameplayScene extends Phaser.Scene {
       this.inputController = undefined;
       this.pointerReticle?.destroy();
       this.pointerReticle = undefined;
+      this.spoutRenderer?.destroy();
+      this.spoutRenderer = undefined;
+      this.spoutSystem = undefined;
       this.spoolManager = undefined;
       this.spoolBar = undefined;
       this.spoolText = undefined;
@@ -413,6 +426,14 @@ export class GameplayScene extends Phaser.Scene {
     if (this.depletionBannerTimer > 0) {
       this.depletionBannerTimer = Math.max(0, this.depletionBannerTimer - dt);
     }
+    if (this.hazardBannerTimer > 0) {
+      this.hazardBannerTimer = Math.max(0, this.hazardBannerTimer - dt);
+    }
+
+    if (this.spoutSystem && this.spoutRenderer) {
+      this.spoutSystem.update(dt);
+      this.spoutRenderer.render(this.spoutSystem.getSpouts());
+    }
 
     if (this.bobbinSystem && this.bobbinRenderer && this.moveKeys) {
       const rawKeyX =
@@ -429,6 +450,41 @@ export class GameplayScene extends Phaser.Scene {
 
       let snapshot = this.bobbinSystem.update(dt, moveInput);
       this.drawPointerReticle(telemetry?.elapsed ?? 0);
+
+      // Resolve collisions between sand spouts, player bobbin, active thread, and woven links.
+      if (this.spoutSystem) {
+        const events = this.spoutSystem.detectCollisions({
+          bobbinPos: snapshot.position,
+          bobbinRadius: 12,
+          activeAnchor: this.bobbinSystem.getNodeById(snapshot.activeAnchorId),
+          links: snapshot.links,
+          getNodeById: (id) => this.bobbinSystem?.getNodeById(id),
+        });
+
+        for (const event of events) {
+          if (event.type === "bobbin-hit") {
+            this.bobbinSystem.cancelActiveThread();
+            this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentRose, 22);
+            this.hazardBannerText = "Hit by sand spout! -1 Life";
+            this.hazardBannerTimer = 1.8;
+            getGameSession(this.registry).loseLife();
+          } else if (event.type === "active-thread-cut") {
+            this.bobbinSystem.cancelActiveThread();
+            this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentGold, 16);
+            this.hazardBannerText = "Active thread severed by sand spout!";
+            this.hazardBannerTimer = 1.5;
+          } else if (event.type === "link-snapped") {
+            this.bobbinSystem.removeLinkById(event.link.id);
+            this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentRose, 14);
+            this.hazardBannerText = "Woven seam snapped by sand spout!";
+            this.hazardBannerTimer = 1.5;
+          }
+        }
+
+        if (events.length > 0) {
+          snapshot = this.bobbinSystem.getSnapshot();
+        }
+      }
 
       if (this.spoolManager) {
         const woundDelta = Math.max(0, snapshot.totalWoundDistance - this.lastWoundDistance);
@@ -526,6 +582,12 @@ export class GameplayScene extends Phaser.Scene {
     spool: SpoolSnapshot,
   ): void {
     if (!this.statusText || !this.bobbinSystem) {
+      return;
+    }
+
+    if (this.hazardBannerTimer > 0) {
+      this.statusText.setText(this.hazardBannerText);
+      this.statusText.setColor("#f0a090");
       return;
     }
 

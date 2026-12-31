@@ -222,6 +222,15 @@ export class BobbinSystem {
     this.activeAnchorId = null;
   }
 
+  removeLinkById(linkId: string): boolean {
+    const index = this.links.findIndex((link) => link.id === linkId);
+    if (index === -1) {
+      return false;
+    }
+    this.links.splice(index, 1);
+    return true;
+  }
+
   reset(): void {
     this.links.length = 0;
     this.activeAnchorId = null;
