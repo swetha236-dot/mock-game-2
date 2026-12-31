@@ -19,6 +19,7 @@ import { SentryRenderer } from "../world/SentryRenderer";
 import { SentrySystem } from "../world/SentrySystem";
 import { createButton } from "../ui/createButton";
 import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
+import { FloatingFeedback } from "../ui/FloatingFeedback";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
 
 const MAX_DISPLAY_LIVES = 3;
@@ -42,7 +43,12 @@ interface MoveKeys {
 export class GameplayScene extends Phaser.Scene {
   private scoreText?: Phaser.GameObjects.Text;
   private levelText?: Phaser.GameObjects.Text;
+  private objectiveText?: Phaser.GameObjects.Text;
+  private windBadgeText?: Phaser.GameObjects.Text;
   private spoolText?: Phaser.GameObjects.Text;
+  private alertFlash?: Phaser.GameObjects.Rectangle;
+  private alertFlashAlpha = 0;
+  private floatingFeedback?: FloatingFeedback;
   private spoolBar?: Phaser.GameObjects.Graphics;
   private statusText?: Phaser.GameObjects.Text;
   private lifePips: Phaser.GameObjects.Graphics[] = [];
@@ -218,6 +224,33 @@ export class GameplayScene extends Phaser.Scene {
     this.spoutRenderer = new SandSpoutRenderer(this, 7);
     this.sentryRenderer = new SentryRenderer(this, 7);
     this.windRenderer = new DesertWindRenderer(this, SANCTUM_BOUNDS, 5);
+    this.floatingFeedback = new FloatingFeedback(this, 18);
+
+    this.objectiveText = this.add
+      .text(GAME_WIDTH - 64, 128, "", {
+        color: UI_COLORS.textSecondary,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+        fontStyle: "600",
+      })
+      .setOrigin(1, 0.5)
+      .setDepth(8);
+
+    this.windBadgeText = this.add
+      .text(GAME_WIDTH - 64, 444, "", {
+        color: UI_COLORS.textMuted,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+        fontStyle: "bold",
+      })
+      .setOrigin(1, 0.5)
+      .setDepth(8);
+
+    this.alertFlash = this.add
+      .rectangle(CENTER_X, 286, GAME_WIDTH - 84, 376, UI_COLORS.accentRose, 0)
+      .setDepth(15);
+    this.alertFlashAlpha = 0;
+
     this.loadLevel(this.currentLevelIndex);
 
     // Background animation & particle layer (preview bobbin disabled).
@@ -285,6 +318,7 @@ export class GameplayScene extends Phaser.Scene {
       if (result.type === "anchored") {
         this.renderLayer?.emitBurst(result.node.x, result.node.y, UI_COLORS.accentTeal, 14);
         this.sentrySystem?.emitSound(result.node.x, result.node.y, 130);
+        this.floatingFeedback?.spawn(result.node.x, result.node.y - 20, "LATCHED", UI_COLORS.textTeal, 0.7);
       } else if (result.type === "linked") {
         const midX = (result.from.x + result.to.x) / 2;
         const midY = (result.from.y + result.to.y) / 2;
@@ -293,6 +327,7 @@ export class GameplayScene extends Phaser.Scene {
         this.renderLayer?.emitBurst(midX, midY, UI_COLORS.accentTeal, 18);
         this.sentrySystem?.emitSound(result.to.x, result.to.y, 165);
         session.awardPoints(25);
+        this.floatingFeedback?.spawn(midX, midY - 12, "+25", UI_COLORS.textGold, 0.9);
 
         const activePattern = this.currentLevel.pattern;
         const progress = evaluateSeamPattern(activePattern, this.bobbinSystem?.getLinks() ?? []);
@@ -430,6 +465,11 @@ export class GameplayScene extends Phaser.Scene {
       this.windRenderer?.destroy();
       this.windRenderer = undefined;
       this.windSystem = undefined;
+      this.floatingFeedback?.destroy();
+      this.floatingFeedback = undefined;
+      this.objectiveText = undefined;
+      this.windBadgeText = undefined;
+      this.alertFlash = undefined;
       this.spoolManager = undefined;
       this.spoolBar = undefined;
       this.levelText = undefined;
@@ -443,6 +483,12 @@ export class GameplayScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const telemetry = this.renderLayer?.update(delta);
     const dt = Math.min(0.05, Math.max(0, delta / 1000));
+
+    this.floatingFeedback?.update(dt);
+    if (this.alertFlashAlpha > 0) {
+      this.alertFlashAlpha = Math.max(0, this.alertFlashAlpha - dt * 0.9);
+      this.alertFlash?.setFillStyle(UI_COLORS.accentRose, this.alertFlashAlpha);
+    }
 
     if (this.completionBannerTimer > 0) {
       this.completionBannerTimer = Math.max(0, this.completionBannerTimer - dt);
@@ -477,6 +523,8 @@ export class GameplayScene extends Phaser.Scene {
       if (caught) {
         this.bobbinSystem.cancelActiveThread();
         this.renderLayer?.emitBurst(pos.x, pos.y, UI_COLORS.accentRose, 22);
+        this.floatingFeedback?.spawn(pos.x, pos.y - 22, "-1 LIFE", "#f0a090", 1.1);
+        this.alertFlashAlpha = 0.28;
         this.hazardBannerText = "Caught by walkway sentry! -1 Life";
         this.hazardBannerTimer = 1.8;
         this.livesLostInLevel += 1;
@@ -519,6 +567,8 @@ export class GameplayScene extends Phaser.Scene {
           if (event.type === "bobbin-hit") {
             this.bobbinSystem.cancelActiveThread();
             this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentRose, 22);
+            this.floatingFeedback?.spawn(event.spout.x, event.spout.y - 22, "-1 LIFE", "#f0a090", 1.1);
+            this.alertFlashAlpha = 0.26;
             this.hazardBannerText = "Hit by sand spout! -1 Life";
             this.hazardBannerTimer = 1.8;
             this.livesLostInLevel += 1;
@@ -526,11 +576,13 @@ export class GameplayScene extends Phaser.Scene {
           } else if (event.type === "active-thread-cut") {
             this.bobbinSystem.cancelActiveThread();
             this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentGold, 16);
+            this.floatingFeedback?.spawn(event.spout.x, event.spout.y - 18, "CUT!", UI_COLORS.textGold, 0.9);
             this.hazardBannerText = "Active thread severed by sand spout!";
             this.hazardBannerTimer = 1.5;
           } else if (event.type === "link-snapped") {
             this.bobbinSystem.removeLinkById(event.link.id);
             this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentRose, 14);
+            this.floatingFeedback?.spawn(event.spout.x, event.spout.y - 18, "SNAP!", "#f0a090", 0.9);
             this.hazardBannerText = "Woven seam snapped by sand spout!";
             this.hazardBannerTimer = 1.5;
           }
@@ -759,6 +811,25 @@ export class GameplayScene extends Phaser.Scene {
     }
 
     const patternPrefix = `${progress.pattern.name} (${progress.completedCount}/${progress.totalCount})`;
+
+    // Live objective & wind badges inside the sanctum frame.
+    const spoolStar = spool.ratio >= 0.35 ? "★" : "☆";
+    const safeStar = this.livesLostInLevel === 0 ? "★" : "☆";
+    this.objectiveText?.setText(`OBJ ${progress.completedCount}/${progress.totalCount}  ·  ${spoolStar} SPOOL  ·  ${safeStar} SAFE`);
+    this.objectiveText?.setColor(progress.completedCount > 0 ? UI_COLORS.textTeal : UI_COLORS.textSecondary);
+
+    if (wind.phase === "gust") {
+      const arrow = wind.direction.x >= 0 ? "→" : "←";
+      this.windBadgeText?.setText(`WIND: GUST ${arrow}`);
+      this.windBadgeText?.setColor("#f0a090");
+    } else if (wind.phase === "telegraph") {
+      const arrow = wind.direction.x >= 0 ? "→" : "←";
+      this.windBadgeText?.setText(`WIND: RISING ${arrow}`);
+      this.windBadgeText?.setColor(UI_COLORS.textGold);
+    } else {
+      this.windBadgeText?.setText("WIND: CALM");
+      this.windBadgeText?.setColor(UI_COLORS.textMuted);
+    }
 
     if (wind.phase === "gust") {
       this.statusText.setText(`${patternPrefix} · ${wind.label}! Brace your bobbin`);
