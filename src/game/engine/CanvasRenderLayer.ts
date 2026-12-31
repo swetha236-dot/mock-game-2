@@ -18,6 +18,11 @@ interface TrailPoint {
 const SANCTUM_CENTER_Y = 304;
 const TRAIL_LENGTH = 26;
 
+export interface CanvasRenderLayerOptions {
+  depth?: number;
+  showPreviewBobbin?: boolean;
+}
+
 /**
  * Coordinates frame-driven canvas animations, glyph trails, and particle rendering.
  */
@@ -26,9 +31,11 @@ export class CanvasRenderLayer {
   private readonly particles = new ParticleSystem({ maxParticles: 160 });
   private readonly graphics: Phaser.GameObjects.Graphics;
   private readonly trail: TrailPoint[] = [];
+  private readonly showPreviewBobbin: boolean;
 
-  constructor(scene: Phaser.Scene, depth = 4) {
-    this.graphics = scene.add.graphics().setDepth(depth);
+  constructor(scene: Phaser.Scene, options: CanvasRenderLayerOptions = {}) {
+    this.graphics = scene.add.graphics().setDepth(options.depth ?? 4);
+    this.showPreviewBobbin = options.showPreviewBobbin ?? false;
   }
 
   emitBurst(x: number, y: number, color: number, count = 16): void {
@@ -95,23 +102,25 @@ export class CanvasRenderLayer {
       g.fillCircle(anchor.x, anchor.y, 3);
     }
 
-    // Glowing woven thread trail behind the orbiting relic bobbin.
-    for (let i = 1; i < this.trail.length; i += 1) {
-      const prev = this.trail[i - 1];
-      const curr = this.trail[i];
-      const progress = i / this.trail.length;
-      g.lineStyle(1 + progress * 2.5, UI_COLORS.accentTeal, progress * 0.42);
-      g.lineBetween(prev.x, prev.y, curr.x, curr.y);
-    }
+    if (this.showPreviewBobbin) {
+      // Glowing woven thread trail behind the orbiting relic bobbin.
+      for (let i = 1; i < this.trail.length; i += 1) {
+        const prev = this.trail[i - 1];
+        const curr = this.trail[i];
+        const progress = i / this.trail.length;
+        g.lineStyle(1 + progress * 2.5, UI_COLORS.accentTeal, progress * 0.42);
+        g.lineBetween(prev.x, prev.y, curr.x, curr.y);
+      }
 
-    // Animated miniature Glyph Bobbin sprite drawn procedurally on the canvas layer.
-    g.fillStyle(UI_COLORS.accentGold, 0.16 + pulse * 0.08);
-    g.fillCircle(bobbinX, bobbinY, 16 + pulse * 3);
-    g.fillStyle(UI_COLORS.accentGold, 0.96);
-    g.fillRoundedRect(bobbinX - 9, bobbinY - 8, 18, 4, 2);
-    g.fillRoundedRect(bobbinX - 9, bobbinY + 4, 18, 4, 2);
-    g.fillStyle(UI_COLORS.accentTeal, 0.95);
-    g.fillRoundedRect(bobbinX - 6, bobbinY - 4, 12, 8, 2);
+      // Animated miniature Glyph Bobbin sprite drawn procedurally on the canvas layer.
+      g.fillStyle(UI_COLORS.accentGold, 0.16 + pulse * 0.08);
+      g.fillCircle(bobbinX, bobbinY, 16 + pulse * 3);
+      g.fillStyle(UI_COLORS.accentGold, 0.96);
+      g.fillRoundedRect(bobbinX - 9, bobbinY - 8, 18, 4, 2);
+      g.fillRoundedRect(bobbinX - 9, bobbinY + 4, 18, 4, 2);
+      g.fillStyle(UI_COLORS.accentTeal, 0.95);
+      g.fillRoundedRect(bobbinX - 6, bobbinY - 4, 12, 8, 2);
+    }
 
     // Active burst particles.
     for (const p of this.particles.activeParticles) {

@@ -1,4 +1,7 @@
 import Phaser from "phaser";
+import { BobbinRenderer } from "../bobbin/BobbinRenderer";
+import { BobbinSystem } from "../bobbin/BobbinSystem";
+import { DEFAULT_THREAD_NODES, SANCTUM_BOUNDS, type BobbinSnapshot } from "../bobbin/types";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
@@ -8,10 +11,25 @@ import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT }
 
 const MAX_DISPLAY_LIVES = 3;
 
+interface MoveKeys {
+  up: Phaser.Input.Keyboard.Key;
+  down: Phaser.Input.Keyboard.Key;
+  left: Phaser.Input.Keyboard.Key;
+  right: Phaser.Input.Keyboard.Key;
+  w: Phaser.Input.Keyboard.Key;
+  a: Phaser.Input.Keyboard.Key;
+  s: Phaser.Input.Keyboard.Key;
+  d: Phaser.Input.Keyboard.Key;
+}
+
 export class GameplayScene extends Phaser.Scene {
   private scoreText?: Phaser.GameObjects.Text;
+  private statusText?: Phaser.GameObjects.Text;
   private lifePips: Phaser.GameObjects.Graphics[] = [];
   private renderLayer?: CanvasRenderLayer;
+  private bobbinSystem?: BobbinSystem;
+  private bobbinRenderer?: BobbinRenderer;
+  private moveKeys?: MoveKeys;
   private telemetryText?: Phaser.GameObjects.Text;
   private showTelemetry = false;
 
@@ -85,7 +103,7 @@ export class GameplayScene extends Phaser.Scene {
       onClick: pauseGame,
     });
 
-    // Main sandstone courtyard playfield frame ready for core gameplay phases.
+    // Main sandstone courtyard playfield frame.
     drawPanel(this, CENTER_X, 286, GAME_WIDTH - 84, 376, UI_COLORS.borderAccent, 0.72);
 
     // Subtle inlaid courtyard tile grid for spatial readability.
@@ -102,32 +120,29 @@ export class GameplayScene extends Phaser.Scene {
       floorGrid.lineBetween(left, y, right, y);
     }
 
-    this.add
-      .text(CENTER_X, 248, "Sandstone Sanctum Ready", {
-        color: UI_COLORS.textPrimary,
+    this.statusText = this.add
+      .text(CENTER_X, 128, "Move to node A or B · Press Space to anchor", {
+        color: UI_COLORS.textSecondary,
         fontFamily: UI_FONT_FAMILY,
-        fontSize: "28px",
-        fontStyle: "bold",
+        fontSize: "14px",
       })
-      .setOrigin(0.5);
-    this.add
-      .text(
-        CENTER_X,
-        290,
-        "Core glyph mechanics will weave here in upcoming phases.",
-        UI_TEXT.body,
-      )
-      .setOrigin(0.5);
-    this.add
-      .text(
-        CENTER_X,
-        326,
-        "Use prototype keys below to verify HUD scoring, lives, and game-over flow.",
-        UI_TEXT.caption,
-      )
-      .setOrigin(0.5);
+      .setOrigin(0.5)
+      .setDepth(8);
 
-    this.renderLayer = new CanvasRenderLayer(this, 4);
+    // Initialize player-controlled Bobbin and two-node thread system.
+    this.bobbinSystem = new BobbinSystem(DEFAULT_THREAD_NODES, {
+      bounds: SANCTUM_BOUNDS,
+      moveSpeed: 295,
+      accel: 1900,
+      friction: 11,
+      grabRadius: 48,
+      maxThreadLength: 560,
+    });
+    this.bobbinRenderer = new BobbinRenderer(this, this.bobbinSystem, 6);
+
+    // Background animation & particle layer (preview bobbin disabled).
+    this.renderLayer = new CanvasRenderLayer(this, { depth: 4, showPreviewBobbin: false });
+
     this.showTelemetry = false;
     this.telemetryText = this.add
       .text(GAME_WIDTH - 48, GAME_HEIGHT - 36, "", {
@@ -144,7 +159,7 @@ export class GameplayScene extends Phaser.Scene {
       .text(
         CENTER_X,
         GAME_HEIGHT - 36,
-        "P / Esc: Pause  ·  F: FPS  ·  Prototype Keys: S (+10 Score)  ·  L (-1 Life)",
+        "WASD / Arrows: Move  ·  Space / E: Latch Node  ·  X: Cancel  ·  P: Pause  ·  F: FPS",
         UI_TEXT.caption,
       )
       .setOrigin(0.5);
@@ -165,18 +180,61 @@ export class GameplayScene extends Phaser.Scene {
       throw new Error("Keyboard input is unavailable in the gameplay scene.");
     }
 
+    this.moveKeys = {
+      up: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
+      down: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+      left: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
+      right: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+      w: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      a: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      s: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+      d: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+    };
+
+    const handleThreadAction = () => {
+      const result = this.bobbinSystem?.triggerThreadAction();
+      if (!result) {
+        return;
+      }
+
+      if (result.type === "anchored") {
+        this.renderLayer?.emitBurst(result.node.x, result.node.y, UI_COLORS.accentTeal, 14);
+      } else if (result.type === "linked") {
+        const midX = (result.from.x + result.to.x) / 2;
+        const midY = (result.from.y + result.to.y) / 2;
+        this.renderLayer?.emitBurst(result.from.x, result.from.y, UI_COLORS.accentGold, 14);
+        this.renderLayer?.emitBurst(result.to.x, result.to.y, UI_COLORS.accentGold, 14);
+        this.renderLayer?.emitBurst(midX, midY, UI_COLORS.accentTeal, 20);
+        session.awardPoints(25);
+      } else if (result.type === "cancelled") {
+        const pos = this.bobbinSystem?.getSnapshot().position;
+        if (pos) {
+          this.renderLayer?.emitBurst(pos.x, pos.y, UI_COLORS.accentRose, 10);
+        }
+      }
+    };
+
+    const cancelThread = () => {
+      const result = this.bobbinSystem?.cancelActiveThread();
+      if (result?.type === "cancelled") {
+        const pos = this.bobbinSystem?.getSnapshot().position;
+        if (pos) {
+          this.renderLayer?.emitBurst(pos.x, pos.y, UI_COLORS.accentRose, 10);
+        }
+      }
+    };
+
     const pauseKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P);
     const escKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     const fpsKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
-    const scoreKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S);
+    const spaceKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    const interactKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    const cancelKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.X);
     const loseLifeKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L);
+
     const toggleTelemetry = () => {
       this.showTelemetry = !this.showTelemetry;
       this.telemetryText?.setVisible(this.showTelemetry);
-    };
-    const addScore = () => {
-      session.awardPoints(10);
-      this.renderLayer?.emitBurst(108, 50, UI_COLORS.accentGold, 16);
     };
     const loseLife = () => {
       session.loseLife();
@@ -186,24 +244,74 @@ export class GameplayScene extends Phaser.Scene {
     pauseKey.on("down", pauseGame);
     escKey.on("down", pauseGame);
     fpsKey.on("down", toggleTelemetry);
-    scoreKey.on("down", addScore);
+    spaceKey.on("down", handleThreadAction);
+    interactKey.on("down", handleThreadAction);
+    cancelKey.on("down", cancelThread);
     loseLifeKey.on("down", loseLife);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       pauseKey.off("down", pauseGame);
       escKey.off("down", pauseGame);
       fpsKey.off("down", toggleTelemetry);
-      scoreKey.off("down", addScore);
+      spaceKey.off("down", handleThreadAction);
+      interactKey.off("down", handleThreadAction);
+      cancelKey.off("down", cancelThread);
       loseLifeKey.off("down", loseLife);
+      this.bobbinRenderer?.destroy();
+      this.bobbinRenderer = undefined;
+      this.bobbinSystem = undefined;
       this.renderLayer?.destroy();
       this.renderLayer = undefined;
+      this.moveKeys = undefined;
     });
   }
 
   update(_time: number, delta: number): void {
     const telemetry = this.renderLayer?.update(delta);
+    const dt = Math.min(0.05, Math.max(0, delta / 1000));
+
+    if (this.bobbinSystem && this.bobbinRenderer && this.moveKeys) {
+      const moveX =
+        (this.moveKeys.right.isDown || this.moveKeys.d.isDown ? 1 : 0) -
+        (this.moveKeys.left.isDown || this.moveKeys.a.isDown ? 1 : 0);
+      const moveY =
+        (this.moveKeys.down.isDown || this.moveKeys.s.isDown ? 1 : 0) -
+        (this.moveKeys.up.isDown || this.moveKeys.w.isDown ? 1 : 0);
+
+      const snapshot = this.bobbinSystem.update(dt, { moveX, moveY });
+      this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0);
+      this.updateThreadStatus(snapshot);
+    }
+
     if (telemetry && this.showTelemetry) {
       this.telemetryText?.setText(`${telemetry.fps} FPS · ${telemetry.particleCount} pts`);
+    }
+  }
+
+  private updateThreadStatus(snapshot: BobbinSnapshot): void {
+    if (!this.statusText || !this.bobbinSystem) {
+      return;
+    }
+
+    if (snapshot.activeAnchorId) {
+      const anchor = this.bobbinSystem.getNodeById(snapshot.activeAnchorId);
+      const tensionPct = Math.round(snapshot.threadTension * 100);
+      this.statusText.setText(
+        `Anchored to Node ${anchor?.label ?? "?"} · Tension ${tensionPct}% · Link to opposite node`,
+      );
+      this.statusText.setColor(
+        snapshot.threadTension > 0.85 ? "#f0a090" : UI_COLORS.textGold,
+      );
+    } else if (snapshot.nearbyNodeId) {
+      const nearby = this.bobbinSystem.getNodeById(snapshot.nearbyNodeId);
+      this.statusText.setText(`Near Node ${nearby?.label ?? "?"} · Press Space / E to latch`);
+      this.statusText.setColor(UI_COLORS.textTeal);
+    } else if (snapshot.linkCount > 0) {
+      this.statusText.setText(`Thread link active (${snapshot.linkCount}) · Woven between A and B`);
+      this.statusText.setColor(UI_COLORS.textTeal);
+    } else {
+      this.statusText.setText("Move to node A or B · Press Space to anchor");
+      this.statusText.setColor(UI_COLORS.textSecondary);
     }
   }
 
