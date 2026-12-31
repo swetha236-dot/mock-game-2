@@ -10,6 +10,8 @@ import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { PlayerInputController } from "../input/PlayerInputController";
 import { getLevelByIndex, type LevelDefinition } from "../levels/levels";
 import { validateLevelCompletion, type LevelValidationResult } from "../levels/LevelValidator";
+import { DesertWindRenderer } from "../world/DesertWindRenderer";
+import { DesertWindSystem, type WindSnapshot } from "../world/DesertWindSystem";
 import { SandSpoutRenderer } from "../world/SandSpoutRenderer";
 import { SandSpoutSystem } from "../world/SandSpoutSystem";
 import { SentryRenderer } from "../world/SentryRenderer";
@@ -55,6 +57,8 @@ export class GameplayScene extends Phaser.Scene {
   private spoutRenderer?: SandSpoutRenderer;
   private sentrySystem?: SentrySystem;
   private sentryRenderer?: SentryRenderer;
+  private windSystem?: DesertWindSystem;
+  private windRenderer?: DesertWindRenderer;
   private hazardBannerTimer = 0;
   private hazardBannerText = "";
   private lastWoundDistance = 0;
@@ -212,6 +216,7 @@ export class GameplayScene extends Phaser.Scene {
     this.input.mouse?.disableContextMenu();
     this.spoutRenderer = new SandSpoutRenderer(this, 7);
     this.sentryRenderer = new SentryRenderer(this, 7);
+    this.windRenderer = new DesertWindRenderer(this, SANCTUM_BOUNDS, 5);
     this.loadLevel(this.currentLevelIndex);
 
     // Background animation & particle layer (preview bobbin disabled).
@@ -421,6 +426,9 @@ export class GameplayScene extends Phaser.Scene {
       this.sentryRenderer?.destroy();
       this.sentryRenderer = undefined;
       this.sentrySystem = undefined;
+      this.windRenderer?.destroy();
+      this.windRenderer = undefined;
+      this.windSystem = undefined;
       this.spoolManager = undefined;
       this.spoolBar = undefined;
       this.levelText = undefined;
@@ -488,7 +496,12 @@ export class GameplayScene extends Phaser.Scene {
         ? this.inputController.resolveMove({ moveX: rawKeyX, moveY: rawKeyY }, currentPos)
         : { moveX: rawKeyX, moveY: rawKeyY };
 
-      let snapshot = this.bobbinSystem.update(dt, moveInput);
+      const windSnapshot: WindSnapshot = this.windSystem
+        ? this.windSystem.update(dt)
+        : { phase: "calm", force: { x: 0, y: 0 }, direction: { x: 0, y: 0 }, intensity: 0, label: "Calm" };
+      this.windRenderer?.updateAndRender(dt, windSnapshot);
+
+      let snapshot = this.bobbinSystem.update(dt, moveInput, windSnapshot.force);
       this.drawPointerReticle(telemetry?.elapsed ?? 0);
 
       // Resolve collisions between sand spouts, player bobbin, active thread, and woven links.
@@ -554,7 +567,7 @@ export class GameplayScene extends Phaser.Scene {
         const activePattern = this.currentLevel.pattern;
         const progress = evaluateSeamPattern(activePattern, snapshot.links);
         this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0, progress);
-        this.updateThreadStatus(snapshot, progress, spoolSnapshot);
+        this.updateThreadStatus(snapshot, progress, spoolSnapshot, windSnapshot);
       }
     }
 
@@ -653,6 +666,7 @@ export class GameplayScene extends Phaser.Scene {
 
     this.spoutSystem = new SandSpoutSystem(SANCTUM_BOUNDS, level.spouts);
     this.sentrySystem = new SentrySystem(level.sentries);
+    this.windSystem = new DesertWindSystem(level.wind);
     this.levelText?.setText(`LVL ${level.number} · ${level.name.toUpperCase()}`);
   }
 
@@ -715,6 +729,7 @@ export class GameplayScene extends Phaser.Scene {
     snapshot: BobbinSnapshot,
     progress: SeamPatternProgress,
     spool: SpoolSnapshot,
+    wind: WindSnapshot,
   ): void {
     if (!this.statusText || !this.bobbinSystem) {
       return;
@@ -741,6 +756,18 @@ export class GameplayScene extends Phaser.Scene {
     }
 
     const patternPrefix = `${progress.pattern.name} (${progress.completedCount}/${progress.totalCount})`;
+
+    if (wind.phase === "gust") {
+      this.statusText.setText(`${patternPrefix} · ${wind.label}! Brace your bobbin`);
+      this.statusText.setColor(UI_COLORS.textGold);
+      return;
+    }
+
+    if (wind.phase === "telegraph") {
+      this.statusText.setText(`${patternPrefix} · ${wind.label} — reposition soon`);
+      this.statusText.setColor(UI_COLORS.textSecondary);
+      return;
+    }
 
     if (spool.isLow) {
       this.statusText.setText(

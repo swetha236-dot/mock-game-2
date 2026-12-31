@@ -93,7 +93,7 @@ export class BobbinSystem {
     return bestNode;
   }
 
-  update(dt: number, input: BobbinInput): BobbinSnapshot {
+  update(dt: number, input: BobbinInput, externalForce?: Vec2): BobbinSnapshot {
     if (dt > 0) {
       const inputLen = Math.hypot(input.moveX, input.moveY);
       const dirX = inputLen > 0 ? input.moveX / inputLen : 0;
@@ -112,9 +112,18 @@ export class BobbinSystem {
         }
       }
 
+      // Apply external environmental forces such as desert wind gusts.
+      if (externalForce) {
+        this.velocity.x += externalForce.x * dt;
+        this.velocity.y += externalForce.y * dt;
+      }
+
       const speed = Math.hypot(this.velocity.x, this.velocity.y);
-      if (speed > this.moveSpeed) {
-        const scale = this.moveSpeed / speed;
+      const maxSpeed = externalForce && Math.hypot(externalForce.x, externalForce.y) > 0
+        ? this.moveSpeed + 75
+        : this.moveSpeed;
+      if (speed > maxSpeed) {
+        const scale = maxSpeed / speed;
         this.velocity.x *= scale;
         this.velocity.y *= scale;
       }
