@@ -31,7 +31,8 @@ public/
 src/
   game/
     core/           State machine, session logic, and shared services
-    scenes/         Menu, gameplay, pause, and game-over scenes
+    scenes/         Menu, instructions, gameplay, pause, and game-over scenes
+    ui/             Theme tokens, reusable buttons, backdrop, and navigation helpers
     config.ts       Phaser game configuration
   main.ts          Browser entry point
   style.css        Page and canvas styling
@@ -40,9 +41,9 @@ index.html         Vite HTML entry point
 
 ## Game architecture
 
-The state manager owns the lifecycle (`menu`, `playing`, `paused`, and
-`game-over`) and rejects transitions that are not valid for the current state.
+The state manager owns the lifecycle (`menu`, `instructions`, `playing`, `paused`,
+and `game-over`) and rejects transitions that are not valid for the current state.
 The session module owns score and lives independently from Phaser rendering.
-Scenes use these shared services to coordinate the menu, gameplay, pause, and
-game-over flow. Gameplay systems can update the session through `awardPoints`
-and `loseLife`; reaching zero lives moves the game to the game-over scene.
+Scenes use these shared services and reusable UI components to coordinate the
+main menu, instructions screen, gameplay HUD, pause modal, and game-over summary
+with both mouse and keyboard navigation.

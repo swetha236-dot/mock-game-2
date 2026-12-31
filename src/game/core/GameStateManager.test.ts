@@ -5,8 +5,13 @@ describe("GameStateManager", () => {
   it("accepts valid lifecycle transitions", () => {
     const states = new GameStateManager();
 
+    states.transitionTo("instructions");
+    states.transitionTo("menu");
+    states.transitionTo("instructions");
     states.transitionTo("playing");
     states.transitionTo("paused");
+    states.transitionTo("playing");
+    states.transitionTo("game-over");
     states.transitionTo("playing");
     states.transitionTo("game-over");
     states.transitionTo("menu");

@@ -1,5 +1,9 @@
 import Phaser from "phaser";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
+import { createButton, type UiButton } from "../ui/createButton";
+import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
+import { moveFocusIndex } from "../ui/navigation";
+import { CENTER_X, CENTER_Y, GAME_HEIGHT, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
 
 export class GameOverScene extends Phaser.Scene {
   constructor() {
@@ -8,34 +12,103 @@ export class GameOverScene extends Phaser.Scene {
 
   create(): void {
     const stateManager = getGameStateManager(this.registry);
-    const { score } = getGameSession(this.registry).getSnapshot();
+    const session = getGameSession(this.registry);
+    const { score } = session.getSnapshot();
+
+    drawBackdrop(this, { showGlyphAccents: true });
+    drawPanel(this, CENTER_X, CENTER_Y - 6, 440, 326, UI_COLORS.accentRose, 0.96);
 
     this.add
-      .text(480, 230, "Game Over", {
-        color: "#f7f3e8",
-        fontFamily: "system-ui, sans-serif",
-        fontSize: "40px",
+      .text(CENTER_X, CENTER_Y - 116, "Game Over", {
+        ...UI_TEXT.title,
+        color: "#f7d5d5",
+      })
+      .setOrigin(0.5);
+
+    this.add.text(CENTER_X, CENTER_Y - 64, "FINAL SCORE", UI_TEXT.caption).setOrigin(0.5);
+    this.add
+      .text(CENTER_X, CENTER_Y - 30, `${score}`, {
+        color: UI_COLORS.textGold,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "42px",
         fontStyle: "bold",
       })
       .setOrigin(0.5);
-    this.add
-      .text(480, 290, `Final score: ${score}`, {
-        color: "#c5bfd8",
-        fontFamily: "system-ui, sans-serif",
-        fontSize: "20px",
-      })
-      .setOrigin(0.5);
-    this.add
-      .text(480, 340, "Press Enter to return to the menu", {
-        color: "#c5bfd8",
-        fontFamily: "system-ui, sans-serif",
-        fontSize: "18px",
-      })
-      .setOrigin(0.5);
 
-    this.input.keyboard?.once("keydown-ENTER", () => {
+    const playAgain = () => {
+      session.reset();
+      stateManager.transitionTo("playing");
+      this.scene.start("gameplay");
+    };
+
+    const returnToMenu = () => {
       stateManager.transitionTo("menu");
       this.scene.start("start");
+    };
+
+    let focusIndex = 0;
+    const buttons: UiButton[] = [];
+    const updateFocus = (nextIndex: number) => {
+      focusIndex = nextIndex;
+      buttons.forEach((button, index) => button.setFocused(index === focusIndex));
+    };
+
+    buttons.push(
+      createButton(this, {
+        x: CENTER_X,
+        y: CENTER_Y + 38,
+        width: 244,
+        height: 48,
+        label: "Play Again",
+        variant: "primary",
+        onClick: playAgain,
+        onHover: () => updateFocus(0),
+      }),
+      createButton(this, {
+        x: CENTER_X,
+        y: CENTER_Y + 98,
+        width: 244,
+        height: 44,
+        label: "Main Menu",
+        variant: "secondary",
+        onClick: returnToMenu,
+        onHover: () => updateFocus(1),
+      }),
+    );
+
+    updateFocus(0);
+
+    this.add
+      .text(CENTER_X, GAME_HEIGHT - 36, "Enter: Select  ·  R: Play Again  ·  M: Main Menu", UI_TEXT.caption)
+      .setOrigin(0.5);
+
+    const keyboard = this.input.keyboard;
+    if (!keyboard) {
+      return;
+    }
+
+    const onUp = () => updateFocus(moveFocusIndex(focusIndex, -1, buttons.length));
+    const onDown = () => updateFocus(moveFocusIndex(focusIndex, 1, buttons.length));
+    const onSelect = () => buttons[focusIndex]?.activate();
+
+    const upKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.UP);
+    const downKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN);
+    const enterKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER);
+    const rKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
+    const mKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.M);
+
+    upKey.on("down", onUp);
+    downKey.on("down", onDown);
+    enterKey.on("down", onSelect);
+    rKey.once("down", playAgain);
+    mKey.once("down", returnToMenu);
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      upKey.off("down", onUp);
+      downKey.off("down", onDown);
+      enterKey.off("down", onSelect);
+      rKey.off("down", playAgain);
+      mKey.off("down", returnToMenu);
     });
   }
 }

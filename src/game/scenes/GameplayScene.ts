@@ -1,10 +1,15 @@
 import Phaser from "phaser";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
+import { createButton } from "../ui/createButton";
+import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
+import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
+
+const MAX_DISPLAY_LIVES = 3;
 
 export class GameplayScene extends Phaser.Scene {
   private scoreText?: Phaser.GameObjects.Text;
-  private livesText?: Phaser.GameObjects.Text;
+  private lifePips: Phaser.GameObjects.Graphics[] = [];
 
   constructor() {
     super("gameplay");
@@ -16,32 +21,104 @@ export class GameplayScene extends Phaser.Scene {
     const initialSnapshot = session.getSnapshot();
     const keyboard = this.input.keyboard;
 
+    this.lifePips = [];
+    drawBackdrop(this, { showGlyphAccents: false, gridSpacing: 40 });
+
+    // Top HUD bar.
+    drawPanel(this, CENTER_X, 50, GAME_WIDTH - 48, 56, UI_COLORS.borderSubtle, 0.94);
+
+    // Score readout on the left.
     this.add
-      .text(480, 210, "Game systems ready", {
-        color: "#f7f3e8",
-        fontFamily: "system-ui, sans-serif",
-        fontSize: "32px",
+      .text(46, 50, "SCORE", {
+        color: UI_COLORS.textMuted,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0.5);
+    this.scoreText = this.add
+      .text(102, 50, "", {
+        color: UI_COLORS.textGold,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "22px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0.5);
+
+    // Lives pips centered in the HUD.
+    this.add
+      .text(CENTER_X - 72, 50, "LIVES", {
+        color: UI_COLORS.textMuted,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0, 0.5);
+
+    for (let i = 0; i < MAX_DISPLAY_LIVES; i += 1) {
+      const pip = this.add.graphics();
+      pip.setPosition(CENTER_X - 10 + i * 28, 50);
+      this.lifePips.push(pip);
+    }
+
+    const pauseGame = () => {
+      if (stateManager.currentState !== "playing") {
+        return;
+      }
+      stateManager.transitionTo("paused");
+      this.scene.launch("pause");
+      this.scene.pause();
+    };
+
+    createButton(this, {
+      x: GAME_WIDTH - 92,
+      y: 50,
+      width: 112,
+      height: 36,
+      label: "Pause  (P)",
+      variant: "ghost",
+      fontSize: 13,
+      onClick: pauseGame,
+    });
+
+    // Main playfield frame ready for core gameplay phases.
+    drawPanel(this, CENTER_X, 286, GAME_WIDTH - 48, 376, UI_COLORS.borderSubtle, 0.62);
+
+    this.add
+      .text(CENTER_X, 248, "Loom Playfield Ready", {
+        color: UI_COLORS.textPrimary,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "28px",
         fontStyle: "bold",
       })
       .setOrigin(0.5);
     this.add
-      .text(480, 270, "S: score +10 | L: lose a life | P: pause", {
-        color: "#c5bfd8",
-        fontFamily: "system-ui, sans-serif",
-        fontSize: "18px",
-      })
+      .text(
+        CENTER_X,
+        290,
+        "Core glyph mechanics will weave here in upcoming phases.",
+        UI_TEXT.body,
+      )
+      .setOrigin(0.5);
+    this.add
+      .text(
+        CENTER_X,
+        326,
+        "Use prototype keys below to verify HUD scoring, lives, and game-over flow.",
+        UI_TEXT.caption,
+      )
       .setOrigin(0.5);
 
-    this.scoreText = this.add.text(32, 24, "", {
-      color: "#c5bfd8",
-      fontFamily: "system-ui, sans-serif",
-      fontSize: "18px",
-    });
-    this.livesText = this.add.text(32, 54, "", {
-      color: "#c5bfd8",
-      fontFamily: "system-ui, sans-serif",
-      fontSize: "18px",
-    });
+    // Bottom status / hint bar.
+    this.add
+      .text(
+        CENTER_X,
+        GAME_HEIGHT - 36,
+        "P / Esc: Pause  ·  Prototype Keys: S (+10 Score)  ·  L (-1 Life)",
+        UI_TEXT.caption,
+      )
+      .setOrigin(0.5);
+
     this.updateHud(initialSnapshot);
 
     const unsubscribe = session.onChange((snapshot) => {
@@ -58,30 +135,41 @@ export class GameplayScene extends Phaser.Scene {
       throw new Error("Keyboard input is unavailable in the gameplay scene.");
     }
 
-    const pauseGame = () => {
-      stateManager.transitionTo("paused");
-      this.scene.launch("pause");
-      this.scene.pause();
-    };
-
     const pauseKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P);
+    const escKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     const scoreKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S);
     const loseLifeKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L);
     const addScore = () => session.awardPoints(10);
     const loseLife = () => session.loseLife();
 
     pauseKey.on("down", pauseGame);
+    escKey.on("down", pauseGame);
     scoreKey.on("down", addScore);
     loseLifeKey.on("down", loseLife);
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       pauseKey.off("down", pauseGame);
+      escKey.off("down", pauseGame);
       scoreKey.off("down", addScore);
       loseLifeKey.off("down", loseLife);
     });
   }
 
   private updateHud(snapshot: GameSessionSnapshot): void {
-    this.scoreText?.setText(`Score: ${snapshot.score}`);
-    this.livesText?.setText(`Lives: ${snapshot.lives}`);
+    this.scoreText?.setText(`${snapshot.score}`);
+    this.lifePips.forEach((pip, index) => {
+      const alive = index < snapshot.lives;
+      pip.clear();
+      pip.fillStyle(alive ? UI_COLORS.accentTeal : UI_COLORS.bgDeep, alive ? 1 : 0.7);
+      pip.lineStyle(1.5, alive ? UI_COLORS.accentGold : UI_COLORS.borderSubtle, 1);
+      pip.beginPath();
+      pip.moveTo(0, -8);
+      pip.lineTo(8, 0);
+      pip.lineTo(0, 8);
+      pip.lineTo(-8, 0);
+      pip.closePath();
+      pip.fillPath();
+      pip.strokePath();
+    });
   }
 }
