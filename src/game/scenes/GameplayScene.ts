@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
+import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { createButton } from "../ui/createButton";
 import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
@@ -10,6 +11,9 @@ const MAX_DISPLAY_LIVES = 3;
 export class GameplayScene extends Phaser.Scene {
   private scoreText?: Phaser.GameObjects.Text;
   private lifePips: Phaser.GameObjects.Graphics[] = [];
+  private renderLayer?: CanvasRenderLayer;
+  private telemetryText?: Phaser.GameObjects.Text;
+  private showTelemetry = false;
 
   constructor() {
     super("gameplay");
@@ -123,12 +127,24 @@ export class GameplayScene extends Phaser.Scene {
       )
       .setOrigin(0.5);
 
+    this.renderLayer = new CanvasRenderLayer(this, 4);
+    this.showTelemetry = false;
+    this.telemetryText = this.add
+      .text(GAME_WIDTH - 48, GAME_HEIGHT - 36, "", {
+        color: UI_COLORS.textTeal,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+      })
+      .setOrigin(1, 0.5)
+      .setVisible(false)
+      .setDepth(10);
+
     // Bottom status / hint bar.
     this.add
       .text(
         CENTER_X,
         GAME_HEIGHT - 36,
-        "P / Esc: Pause  ·  Prototype Keys: S (+10 Score)  ·  L (-1 Life)",
+        "P / Esc: Pause  ·  F: FPS  ·  Prototype Keys: S (+10 Score)  ·  L (-1 Life)",
         UI_TEXT.caption,
       )
       .setOrigin(0.5);
@@ -151,22 +167,44 @@ export class GameplayScene extends Phaser.Scene {
 
     const pauseKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P);
     const escKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    const fpsKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
     const scoreKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S);
     const loseLifeKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L);
-    const addScore = () => session.awardPoints(10);
-    const loseLife = () => session.loseLife();
+    const toggleTelemetry = () => {
+      this.showTelemetry = !this.showTelemetry;
+      this.telemetryText?.setVisible(this.showTelemetry);
+    };
+    const addScore = () => {
+      session.awardPoints(10);
+      this.renderLayer?.emitBurst(108, 50, UI_COLORS.accentGold, 16);
+    };
+    const loseLife = () => {
+      session.loseLife();
+      this.renderLayer?.emitBurst(CENTER_X, 50, UI_COLORS.accentRose, 18);
+    };
 
     pauseKey.on("down", pauseGame);
     escKey.on("down", pauseGame);
+    fpsKey.on("down", toggleTelemetry);
     scoreKey.on("down", addScore);
     loseLifeKey.on("down", loseLife);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       pauseKey.off("down", pauseGame);
       escKey.off("down", pauseGame);
+      fpsKey.off("down", toggleTelemetry);
       scoreKey.off("down", addScore);
       loseLifeKey.off("down", loseLife);
+      this.renderLayer?.destroy();
+      this.renderLayer = undefined;
     });
+  }
+
+  update(_time: number, delta: number): void {
+    const telemetry = this.renderLayer?.update(delta);
+    if (telemetry && this.showTelemetry) {
+      this.telemetryText?.setText(`${telemetry.fps} FPS · ${telemetry.particleCount} pts`);
+    }
   }
 
   private updateHud(snapshot: GameSessionSnapshot): void {
