@@ -272,7 +272,7 @@ export class GameplayScene extends Phaser.Scene {
       .text(
         CENTER_X,
         GAME_HEIGHT - 36,
-        "WASD / Arrows / Click: Move  ·  Space / E / Click Node: Latch  ·  X / Right-Click: Cancel  ·  P: Pause",
+        "WASD / Click: Move  ·  Space / E: Latch  ·  X / R-Click: Cancel  ·  R: Restart  ·  P: Pause",
         UI_TEXT.caption,
       )
       .setOrigin(0.5);
@@ -305,6 +305,9 @@ export class GameplayScene extends Phaser.Scene {
     };
 
     const handleThreadAction = () => {
+      if (stateManager.currentState !== "playing") {
+        return;
+      }
       if (this.transitionTimer > 0) {
         this.advanceToNextLevel();
         return;
@@ -354,6 +357,9 @@ export class GameplayScene extends Phaser.Scene {
     };
 
     const cancelThread = () => {
+      if (stateManager.currentState !== "playing" || this.transitionTimer > 0) {
+        return;
+      }
       const result = this.bobbinSystem?.cancelActiveThread();
       if (result?.type === "cancelled") {
         const pos = this.bobbinSystem?.getSnapshot().position;
@@ -719,6 +725,8 @@ export class GameplayScene extends Phaser.Scene {
     this.currentLevel = level;
     this.livesLostInLevel = 0;
     this.lastWoundDistance = 0;
+    this.alertFlashAlpha = 0;
+    this.alertFlash?.setFillStyle(UI_COLORS.accentRose, 0);
     this.inputController?.reset();
 
     this.bobbinRenderer?.destroy();
