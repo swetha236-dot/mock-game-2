@@ -7,6 +7,7 @@ import { DEFAULT_THREAD_NODES, SANCTUM_BOUNDS, type BobbinSnapshot } from "../bo
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
+import { PlayerInputController } from "../input/PlayerInputController";
 import { createButton } from "../ui/createButton";
 import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
@@ -39,6 +40,8 @@ export class GameplayScene extends Phaser.Scene {
   private renderLayer?: CanvasRenderLayer;
   private bobbinSystem?: BobbinSystem;
   private bobbinRenderer?: BobbinRenderer;
+  private inputController?: PlayerInputController;
+  private pointerReticle?: Phaser.GameObjects.Graphics;
   private spoolManager?: SpoolManager;
   private lastWoundDistance = 0;
   private depletionBannerTimer = 0;
@@ -189,6 +192,12 @@ export class GameplayScene extends Phaser.Scene {
       chainLinks: true,
     });
     this.bobbinRenderer = new BobbinRenderer(this, this.bobbinSystem, 6);
+    this.inputController = new PlayerInputController({
+      bounds: SANCTUM_BOUNDS,
+      arrivalRadius: 10,
+    });
+    this.pointerReticle = this.add.graphics().setDepth(5);
+    this.input.mouse?.disableContextMenu();
 
     // Background animation & particle layer (preview bobbin disabled).
     this.renderLayer = new CanvasRenderLayer(this, { depth: 4, showPreviewBobbin: false });
@@ -209,7 +218,7 @@ export class GameplayScene extends Phaser.Scene {
       .text(
         CENTER_X,
         GAME_HEIGHT - 36,
-        "WASD / Arrows: Move  ·  Space / E: Latch Node  ·  X: Cancel  ·  P: Pause  ·  F: FPS",
+        "WASD / Arrows / Click: Move  ·  Space / E / Click Node: Latch  ·  X / Right-Click: Cancel  ·  P: Pause",
         UI_TEXT.caption,
       )
       .setOrigin(0.5);
@@ -311,6 +320,52 @@ export class GameplayScene extends Phaser.Scene {
       this.renderLayer?.emitBurst(CENTER_X, 50, UI_COLORS.accentRose, 18);
     };
 
+    let pointerDragging = false;
+    const isInsideSanctum = (x: number, y: number) =>
+      x >= SANCTUM_BOUNDS.left - 16 &&
+      x <= SANCTUM_BOUNDS.right + 16 &&
+      y >= SANCTUM_BOUNDS.top - 16 &&
+      y <= SANCTUM_BOUNDS.bottom + 16;
+
+    const onPointerDown = (pointer: Phaser.Input.Pointer) => {
+      if (stateManager.currentState !== "playing") {
+        return;
+      }
+      if (pointer.rightButtonDown()) {
+        cancelThread();
+        return;
+      }
+      if (!isInsideSanctum(pointer.worldX, pointer.worldY)) {
+        return;
+      }
+
+      // Clicking directly on a nearby node triggers immediate latch/link.
+      const nearby = this.bobbinSystem?.getNearbyNode();
+      if (
+        nearby &&
+        Math.hypot(pointer.worldX - nearby.x, pointer.worldY - nearby.y) <= nearby.radius + 20
+      ) {
+        handleThreadAction();
+        return;
+      }
+
+      pointerDragging = true;
+      this.inputController?.setPointerTarget(pointer.worldX, pointer.worldY);
+    };
+
+    const onPointerMove = (pointer: Phaser.Input.Pointer) => {
+      if (!pointerDragging || !pointer.isDown) {
+        return;
+      }
+      if (isInsideSanctum(pointer.worldX, pointer.worldY)) {
+        this.inputController?.setPointerTarget(pointer.worldX, pointer.worldY);
+      }
+    };
+
+    const onPointerUp = () => {
+      pointerDragging = false;
+    };
+
     pauseKey.on("down", pauseGame);
     escKey.on("down", pauseGame);
     fpsKey.on("down", toggleTelemetry);
@@ -318,6 +373,9 @@ export class GameplayScene extends Phaser.Scene {
     interactKey.on("down", handleThreadAction);
     cancelKey.on("down", cancelThread);
     loseLifeKey.on("down", loseLife);
+    this.input.on("pointerdown", onPointerDown);
+    this.input.on("pointermove", onPointerMove);
+    this.input.on("pointerup", onPointerUp);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       pauseKey.off("down", pauseGame);
@@ -327,9 +385,15 @@ export class GameplayScene extends Phaser.Scene {
       interactKey.off("down", handleThreadAction);
       cancelKey.off("down", cancelThread);
       loseLifeKey.off("down", loseLife);
+      this.input.off("pointerdown", onPointerDown);
+      this.input.off("pointermove", onPointerMove);
+      this.input.off("pointerup", onPointerUp);
       this.bobbinRenderer?.destroy();
       this.bobbinRenderer = undefined;
       this.bobbinSystem = undefined;
+      this.inputController = undefined;
+      this.pointerReticle?.destroy();
+      this.pointerReticle = undefined;
       this.spoolManager = undefined;
       this.spoolBar = undefined;
       this.spoolText = undefined;
@@ -351,14 +415,20 @@ export class GameplayScene extends Phaser.Scene {
     }
 
     if (this.bobbinSystem && this.bobbinRenderer && this.moveKeys) {
-      const moveX =
+      const rawKeyX =
         (this.moveKeys.right.isDown || this.moveKeys.d.isDown ? 1 : 0) -
         (this.moveKeys.left.isDown || this.moveKeys.a.isDown ? 1 : 0);
-      const moveY =
+      const rawKeyY =
         (this.moveKeys.down.isDown || this.moveKeys.s.isDown ? 1 : 0) -
         (this.moveKeys.up.isDown || this.moveKeys.w.isDown ? 1 : 0);
 
-      let snapshot = this.bobbinSystem.update(dt, { moveX, moveY });
+      const currentPos = this.bobbinSystem.getSnapshot().position;
+      const moveInput = this.inputController
+        ? this.inputController.resolveMove({ moveX: rawKeyX, moveY: rawKeyY }, currentPos)
+        : { moveX: rawKeyX, moveY: rawKeyY };
+
+      let snapshot = this.bobbinSystem.update(dt, moveInput);
+      this.drawPointerReticle(telemetry?.elapsed ?? 0);
 
       if (this.spoolManager) {
         const woundDelta = Math.max(0, snapshot.totalWoundDistance - this.lastWoundDistance);
@@ -393,6 +463,25 @@ export class GameplayScene extends Phaser.Scene {
     if (telemetry && this.showTelemetry) {
       this.telemetryText?.setText(`${telemetry.fps} FPS · ${telemetry.particleCount} pts`);
     }
+  }
+
+  private drawPointerReticle(elapsed: number): void {
+    const g = this.pointerReticle;
+    if (!g || !this.inputController) {
+      return;
+    }
+
+    g.clear();
+    const { target, isActive } = this.inputController.getPointerTarget();
+    if (!isActive || !target) {
+      return;
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6);
+    g.lineStyle(1.4, UI_COLORS.accentGold, 0.45 + pulse * 0.3);
+    g.strokeCircle(target.x, target.y, 10 + pulse * 5);
+    g.fillStyle(UI_COLORS.accentTeal, 0.7);
+    g.fillCircle(target.x, target.y, 2.5);
   }
 
   private updateSpoolHud(spool: SpoolSnapshot): void {
