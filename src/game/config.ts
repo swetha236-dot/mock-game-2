@@ -1,4 +1,10 @@
 import Phaser from "phaser";
+import { GameSession } from "./core/GameSession";
+import { GAME_SESSION_KEY, GAME_STATE_MANAGER_KEY } from "./core/GameServices";
+import { GameStateManager } from "./core/GameStateManager";
+import { GameOverScene } from "./scenes/GameOverScene";
+import { GameplayScene } from "./scenes/GameplayScene";
+import { PauseScene } from "./scenes/PauseScene";
 import { StartScene } from "./scenes/StartScene";
 
 export const gameConfig: Phaser.Types.Core.GameConfig = {
@@ -10,5 +16,11 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  scene: [StartScene],
+  scene: [StartScene, GameplayScene, PauseScene, GameOverScene],
+  callbacks: {
+    preBoot: (game) => {
+      game.registry.set(GAME_STATE_MANAGER_KEY, new GameStateManager());
+      game.registry.set(GAME_SESSION_KEY, new GameSession());
+    },
+  },
 };
