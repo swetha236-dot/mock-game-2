@@ -14,7 +14,7 @@ export class StartScene extends Phaser.Scene {
     const stateManager = getGameStateManager(this.registry);
     const session = getGameSession(this.registry);
 
-    drawBackdrop(this, { showGlyphAccents: true });
+    drawBackdrop(this, { variant: "menu", includeDustMotes: true });
     drawBobbinEmblem(this, CENTER_X, 132);
 
     this.add.text(CENTER_X, 206, "GLYPH BOBBIN", UI_TEXT.display).setOrigin(0.5);

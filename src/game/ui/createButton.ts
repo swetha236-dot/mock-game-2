@@ -42,7 +42,7 @@ const VARIANT_STYLES: Readonly<Record<ButtonVariant, VariantStyle>> = {
   },
   secondary: {
     fill: UI_COLORS.bgPanelAlt,
-    fillHover: 0x35304f,
+    fillHover: 0x463327,
     border: UI_COLORS.borderSubtle,
     borderHover: UI_COLORS.accentTeal,
     text: UI_COLORS.textPrimary,

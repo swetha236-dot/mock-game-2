@@ -26,7 +26,7 @@ export class InstructionsScene extends Phaser.Scene {
     const stateManager = getGameStateManager(this.registry);
     const session = getGameSession(this.registry);
 
-    drawBackdrop(this, { showGlyphAccents: false });
+    drawBackdrop(this, { variant: "subtle", includeDustMotes: true });
     drawPanel(this, CENTER_X, CENTER_Y - 14, 740, 412, UI_COLORS.borderSubtle, 0.96);
 
     this.add.text(CENTER_X, 96, "How to Play", UI_TEXT.title).setOrigin(0.5);

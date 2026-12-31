@@ -15,7 +15,7 @@ export class GameOverScene extends Phaser.Scene {
     const session = getGameSession(this.registry);
     const { score } = session.getSnapshot();
 
-    drawBackdrop(this, { showGlyphAccents: true });
+    drawBackdrop(this, { variant: "subtle", includeDustMotes: true });
     drawPanel(this, CENTER_X, CENTER_Y - 6, 440, 326, UI_COLORS.accentRose, 0.96);
 
     this.add

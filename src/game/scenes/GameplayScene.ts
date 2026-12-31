@@ -22,7 +22,7 @@ export class GameplayScene extends Phaser.Scene {
     const keyboard = this.input.keyboard;
 
     this.lifePips = [];
-    drawBackdrop(this, { showGlyphAccents: false, gridSpacing: 40 });
+    drawBackdrop(this, { variant: "gameplay", includeDustMotes: true });
 
     // Top HUD bar.
     drawPanel(this, CENTER_X, 50, GAME_WIDTH - 48, 56, UI_COLORS.borderSubtle, 0.94);
@@ -81,11 +81,25 @@ export class GameplayScene extends Phaser.Scene {
       onClick: pauseGame,
     });
 
-    // Main playfield frame ready for core gameplay phases.
-    drawPanel(this, CENTER_X, 286, GAME_WIDTH - 48, 376, UI_COLORS.borderSubtle, 0.62);
+    // Main sandstone courtyard playfield frame ready for core gameplay phases.
+    drawPanel(this, CENTER_X, 286, GAME_WIDTH - 84, 376, UI_COLORS.borderAccent, 0.72);
+
+    // Subtle inlaid courtyard tile grid for spatial readability.
+    const floorGrid = this.add.graphics();
+    floorGrid.lineStyle(1, UI_COLORS.threadLine, 0.42);
+    const left = CENTER_X - (GAME_WIDTH - 84) / 2 + 18;
+    const right = CENTER_X + (GAME_WIDTH - 84) / 2 - 18;
+    const top = 286 - 376 / 2 + 18;
+    const bottom = 286 + 376 / 2 - 18;
+    for (let x = left; x <= right; x += 48) {
+      floorGrid.lineBetween(x, top, x, bottom);
+    }
+    for (let y = top; y <= bottom; y += 48) {
+      floorGrid.lineBetween(left, y, right, y);
+    }
 
     this.add
-      .text(CENTER_X, 248, "Loom Playfield Ready", {
+      .text(CENTER_X, 248, "Sandstone Sanctum Ready", {
         color: UI_COLORS.textPrimary,
         fontFamily: UI_FONT_FAMILY,
         fontSize: "28px",
