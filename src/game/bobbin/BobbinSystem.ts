@@ -29,6 +29,7 @@ export class BobbinSystem {
   private readonly bobbinRadius: number;
   private readonly grabRadius: number;
   private readonly maxThreadLength: number;
+  private readonly chainLinks: boolean;
 
   private readonly nodes: ThreadNode[];
   private readonly links: ThreadLink[] = [];
@@ -36,6 +37,8 @@ export class BobbinSystem {
   private position: Vec2;
   private velocity: Vec2 = { x: 0, y: 0 };
   private activeAnchorId: string | null = null;
+  private windingAngle = 0;
+  private totalWoundDistance = 0;
   private readonly trail: Vec2[] = [];
   private readonly maxTrail = 20;
 
@@ -48,6 +51,7 @@ export class BobbinSystem {
     this.bobbinRadius = config.bobbinRadius ?? 12;
     this.grabRadius = config.grabRadius ?? 46;
     this.maxThreadLength = config.maxThreadLength ?? 560;
+    this.chainLinks = config.chainLinks ?? false;
 
     this.position = {
       x: (this.bounds.left + this.bounds.right) / 2,
@@ -115,6 +119,8 @@ export class BobbinSystem {
         this.velocity.y *= scale;
       }
 
+      const prevX = this.position.x;
+      const prevY = this.position.y;
       this.position.x += this.velocity.x * dt;
       this.position.y += this.velocity.y * dt;
 
@@ -142,6 +148,13 @@ export class BobbinSystem {
         this.bounds.top + this.bobbinRadius,
         this.bounds.bottom - this.bobbinRadius,
       );
+
+      // Update winding angle & wound distance when carrying an active thread.
+      const stepDist = distance(prevX, prevY, this.position.x, this.position.y);
+      if (anchor && stepDist > 0.01) {
+        this.totalWoundDistance += stepDist;
+        this.windingAngle = (this.windingAngle + stepDist * 0.09) % (Math.PI * 2);
+      }
 
       this.trail.push({ x: this.position.x, y: this.position.y });
       if (this.trail.length > this.maxTrail) {
@@ -191,7 +204,7 @@ export class BobbinSystem {
       toId: nearby.id,
     };
     this.links.push(link);
-    this.activeAnchorId = null;
+    this.activeAnchorId = this.chainLinks ? nearby.id : null;
 
     return { type: "linked", from: fromNode, to: nearby, link };
   }
@@ -204,9 +217,16 @@ export class BobbinSystem {
     return { type: "cancelled" };
   }
 
+  clearLinks(): void {
+    this.links.length = 0;
+    this.activeAnchorId = null;
+  }
+
   reset(): void {
     this.links.length = 0;
     this.activeAnchorId = null;
+    this.windingAngle = 0;
+    this.totalWoundDistance = 0;
     this.velocity.x = 0;
     this.velocity.y = 0;
     this.trail.length = 0;
@@ -230,6 +250,8 @@ export class BobbinSystem {
       threadTension,
       threadLength,
       maxThreadLength: this.maxThreadLength,
+      windingAngle: this.windingAngle,
+      totalWoundDistance: this.totalWoundDistance,
       links: [...this.links],
       linkCount: this.links.length,
     };

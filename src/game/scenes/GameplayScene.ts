@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { BobbinRenderer } from "../bobbin/BobbinRenderer";
 import { BobbinSystem } from "../bobbin/BobbinSystem";
+import { evaluateSeamPattern, SEAM_PATTERNS, type SeamPatternProgress } from "../bobbin/SeamPatterns";
 import { DEFAULT_THREAD_NODES, SANCTUM_BOUNDS, type BobbinSnapshot } from "../bobbin/types";
 import { getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
@@ -29,6 +30,10 @@ export class GameplayScene extends Phaser.Scene {
   private renderLayer?: CanvasRenderLayer;
   private bobbinSystem?: BobbinSystem;
   private bobbinRenderer?: BobbinRenderer;
+  private patternIndex = 0;
+  private patternsCompleted = 0;
+  private completionBannerTimer = 0;
+  private lastCompletedName = "";
   private moveKeys?: MoveKeys;
   private telemetryText?: Phaser.GameObjects.Text;
   private showTelemetry = false;
@@ -129,7 +134,12 @@ export class GameplayScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(8);
 
-    // Initialize player-controlled Bobbin and two-node thread system.
+    // Initialize player-controlled Bobbin and multi-node weaving system.
+    this.patternIndex = 0;
+    this.patternsCompleted = 0;
+    this.completionBannerTimer = 0;
+    this.lastCompletedName = "";
+
     this.bobbinSystem = new BobbinSystem(DEFAULT_THREAD_NODES, {
       bounds: SANCTUM_BOUNDS,
       moveSpeed: 295,
@@ -137,6 +147,7 @@ export class GameplayScene extends Phaser.Scene {
       friction: 11,
       grabRadius: 48,
       maxThreadLength: 560,
+      chainLinks: true,
     });
     this.bobbinRenderer = new BobbinRenderer(this, this.bobbinSystem, 6);
 
@@ -202,10 +213,26 @@ export class GameplayScene extends Phaser.Scene {
       } else if (result.type === "linked") {
         const midX = (result.from.x + result.to.x) / 2;
         const midY = (result.from.y + result.to.y) / 2;
-        this.renderLayer?.emitBurst(result.from.x, result.from.y, UI_COLORS.accentGold, 14);
-        this.renderLayer?.emitBurst(result.to.x, result.to.y, UI_COLORS.accentGold, 14);
-        this.renderLayer?.emitBurst(midX, midY, UI_COLORS.accentTeal, 20);
+        this.renderLayer?.emitBurst(result.from.x, result.from.y, UI_COLORS.accentGold, 12);
+        this.renderLayer?.emitBurst(result.to.x, result.to.y, UI_COLORS.accentGold, 12);
+        this.renderLayer?.emitBurst(midX, midY, UI_COLORS.accentTeal, 18);
         session.awardPoints(25);
+
+        const activePattern = SEAM_PATTERNS[this.patternIndex];
+        const progress = evaluateSeamPattern(activePattern, this.bobbinSystem?.getLinks() ?? []);
+        if (progress.isComplete) {
+          this.patternsCompleted += 1;
+          this.lastCompletedName = activePattern.name;
+          this.completionBannerTimer = 2.4;
+          session.awardPoints(activePattern.bonusPoints);
+
+          for (const node of this.bobbinSystem?.getNodes() ?? []) {
+            this.renderLayer?.emitBurst(node.x, node.y, UI_COLORS.accentGold, 14);
+          }
+
+          this.bobbinSystem?.clearLinks();
+          this.patternIndex = (this.patternIndex + 1) % SEAM_PATTERNS.length;
+        }
       } else if (result.type === "cancelled") {
         const pos = this.bobbinSystem?.getSnapshot().position;
         if (pos) {
@@ -270,6 +297,10 @@ export class GameplayScene extends Phaser.Scene {
     const telemetry = this.renderLayer?.update(delta);
     const dt = Math.min(0.05, Math.max(0, delta / 1000));
 
+    if (this.completionBannerTimer > 0) {
+      this.completionBannerTimer = Math.max(0, this.completionBannerTimer - dt);
+    }
+
     if (this.bobbinSystem && this.bobbinRenderer && this.moveKeys) {
       const moveX =
         (this.moveKeys.right.isDown || this.moveKeys.d.isDown ? 1 : 0) -
@@ -279,8 +310,10 @@ export class GameplayScene extends Phaser.Scene {
         (this.moveKeys.up.isDown || this.moveKeys.w.isDown ? 1 : 0);
 
       const snapshot = this.bobbinSystem.update(dt, { moveX, moveY });
-      this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0);
-      this.updateThreadStatus(snapshot);
+      const activePattern = SEAM_PATTERNS[this.patternIndex];
+      const progress = evaluateSeamPattern(activePattern, snapshot.links);
+      this.bobbinRenderer.render(this.bobbinSystem, snapshot, telemetry?.elapsed ?? 0, progress);
+      this.updateThreadStatus(snapshot, progress);
     }
 
     if (telemetry && this.showTelemetry) {
@@ -288,29 +321,36 @@ export class GameplayScene extends Phaser.Scene {
     }
   }
 
-  private updateThreadStatus(snapshot: BobbinSnapshot): void {
+  private updateThreadStatus(snapshot: BobbinSnapshot, progress: SeamPatternProgress): void {
     if (!this.statusText || !this.bobbinSystem) {
       return;
     }
+
+    if (this.completionBannerTimer > 0) {
+      this.statusText.setText(
+        `Seam Complete: ${this.lastCompletedName}! · Next: ${progress.pattern.name} (${this.patternsCompleted} woven)`,
+      );
+      this.statusText.setColor(UI_COLORS.textGold);
+      return;
+    }
+
+    const patternPrefix = `${progress.pattern.name} (${progress.completedCount}/${progress.totalCount})`;
 
     if (snapshot.activeAnchorId) {
       const anchor = this.bobbinSystem.getNodeById(snapshot.activeAnchorId);
       const tensionPct = Math.round(snapshot.threadTension * 100);
       this.statusText.setText(
-        `Anchored to Node ${anchor?.label ?? "?"} · Tension ${tensionPct}% · Link to opposite node`,
+        `${patternPrefix} · Anchored ${anchor?.label ?? "?"} · Tension ${tensionPct}%`,
       );
       this.statusText.setColor(
         snapshot.threadTension > 0.85 ? "#f0a090" : UI_COLORS.textGold,
       );
     } else if (snapshot.nearbyNodeId) {
       const nearby = this.bobbinSystem.getNodeById(snapshot.nearbyNodeId);
-      this.statusText.setText(`Near Node ${nearby?.label ?? "?"} · Press Space / E to latch`);
-      this.statusText.setColor(UI_COLORS.textTeal);
-    } else if (snapshot.linkCount > 0) {
-      this.statusText.setText(`Thread link active (${snapshot.linkCount}) · Woven between A and B`);
+      this.statusText.setText(`${patternPrefix} · Near ${nearby?.label ?? "?"} · Space / E to latch`);
       this.statusText.setColor(UI_COLORS.textTeal);
     } else {
-      this.statusText.setText("Move to node A or B · Press Space to anchor");
+      this.statusText.setText(`${patternPrefix} · Follow dashed golden seam guides`);
       this.statusText.setColor(UI_COLORS.textSecondary);
     }
   }

@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { easeInOutSine } from "../engine/easings";
 import { UI_COLORS, UI_FONT_FAMILY } from "../ui/theme";
 import type { BobbinSystem } from "./BobbinSystem";
+import type { SeamPatternProgress } from "./SeamPatterns";
 import type { BobbinSnapshot, ThreadNode } from "./types";
 
 /**
@@ -29,11 +30,28 @@ export class BobbinRenderer {
     }
   }
 
-  render(system: BobbinSystem, snapshot: BobbinSnapshot, elapsed: number): void {
+  render(
+    system: BobbinSystem,
+    snapshot: BobbinSnapshot,
+    elapsed: number,
+    patternProgress?: SeamPatternProgress,
+  ): void {
     const g = this.graphics;
     g.clear();
 
     const pulse = easeInOutSine((Math.sin(elapsed * 3.1) + 1) / 2);
+
+    // 0. Dashed golden ghost guides for remaining edges of the active seam pattern.
+    if (patternProgress) {
+      for (const edge of patternProgress.remainingEdges) {
+        const from = system.getNodeById(edge.fromId);
+        const to = system.getNodeById(edge.toId);
+        if (!from || !to) {
+          continue;
+        }
+        this.drawDashedLine(g, from.x, from.y, to.x, to.y, UI_COLORS.accentGold, 0.28 + pulse * 0.14);
+      }
+    }
 
     // 1. Completed two-node thread links.
     for (const link of snapshot.links) {
@@ -158,10 +176,16 @@ export class BobbinRenderer {
     g.fillStyle(haloColor, 0.16 + pulse * 0.08);
     g.fillCircle(x, y, 20 + pulse * 3);
 
-    // Active anchor ring around bobbin when carrying a live thread.
+    // Active anchor ring & winding tension arc around bobbin when carrying a live thread.
     if (isAnchored) {
-      g.lineStyle(1.4, UI_COLORS.accentTeal, 0.65);
+      g.lineStyle(1.4, UI_COLORS.accentTeal, 0.55);
       g.strokeCircle(x, y, 16);
+      const startAngle = snapshot.windingAngle;
+      const arcSpan = Math.max(0.4, snapshot.threadTension * Math.PI * 1.85);
+      g.lineStyle(2.4, UI_COLORS.accentGold, 0.9);
+      g.beginPath();
+      g.arc(x, y, 20, startAngle, startAngle + arcSpan);
+      g.strokePath();
     }
 
     // Gilded spool caps.
@@ -177,5 +201,38 @@ export class BobbinRenderer {
     g.lineStyle(1.2, UI_COLORS.bgDeep, 0.65);
     g.lineBetween(x - 7, y - 1, x + 7, y - 1);
     g.lineBetween(x - 7, y + 2.5, x + 7, y + 2.5);
+  }
+
+  private drawDashedLine(
+    g: Phaser.GameObjects.Graphics,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    color: number,
+    alpha: number,
+  ): void {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const total = Math.hypot(dx, dy);
+    if (total < 1) {
+      return;
+    }
+
+    const dashLen = 10;
+    const gapLen = 8;
+    const step = dashLen + gapLen;
+    g.lineStyle(1.8, color, alpha);
+
+    for (let d = 0; d < total; d += step) {
+      const startRatio = d / total;
+      const endRatio = Math.min(total, d + dashLen) / total;
+      g.lineBetween(
+        ax + dx * startRatio,
+        ay + dy * startRatio,
+        ax + dx * endRatio,
+        ay + dy * endRatio,
+      );
+    }
   }
 }

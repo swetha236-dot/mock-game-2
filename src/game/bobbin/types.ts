@@ -37,6 +37,8 @@ export interface BobbinConfig {
   readonly bobbinRadius?: number;
   readonly grabRadius?: number;
   readonly maxThreadLength?: number;
+  /** When true, completing a link keeps the bobbin anchored on the destination node for chained weaving. */
+  readonly chainLinks?: boolean;
 }
 
 export type ThreadActionResult =
@@ -55,6 +57,8 @@ export interface BobbinSnapshot {
   readonly threadTension: number;
   readonly threadLength: number;
   readonly maxThreadLength: number;
+  readonly windingAngle: number;
+  readonly totalWoundDistance: number;
   readonly links: readonly ThreadLink[];
   readonly linkCount: number;
 }
@@ -67,6 +71,9 @@ export const SANCTUM_BOUNDS: PlayfieldBounds = {
 };
 
 export const DEFAULT_THREAD_NODES: readonly ThreadNode[] = [
-  { id: "node-west", label: "A", x: 248, y: 286, radius: 18 },
-  { id: "node-east", label: "B", x: 712, y: 286, radius: 18 },
+  { id: "node-west", label: "A", x: 232, y: 286, radius: 18 },
+  { id: "node-north", label: "B", x: 480, y: 174, radius: 18 },
+  { id: "node-east", label: "C", x: 728, y: 286, radius: 18 },
+  { id: "node-south", label: "D", x: 480, y: 398, radius: 18 },
+  { id: "node-center", label: "E", x: 480, y: 286, radius: 18 },
 ];
