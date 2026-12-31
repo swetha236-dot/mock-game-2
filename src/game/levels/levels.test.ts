@@ -8,8 +8,19 @@ describe("levels", () => {
     expect(level1.number).toBe(1);
     expect(level1.wind).toEqual({ x: 0, y: 0 });
     expect(level1.spouts).toHaveLength(0);
+    expect(level1.sentries).toHaveLength(0);
     expect(level1.spoolMax).toBeGreaterThanOrEqual(1500);
     expect(level1.nodes.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("configures Level 2 as an advanced multi-node puzzle with active sentries and desert winds", () => {
+    const level2 = LEVELS[1];
+
+    expect(level2.number).toBe(2);
+    expect(level2.nodes.length).toBeGreaterThanOrEqual(6);
+    expect(level2.pattern.edges.length).toBeGreaterThanOrEqual(6);
+    expect(level2.sentries.length).toBeGreaterThanOrEqual(2);
+    expect(Math.hypot(level2.wind.x, level2.wind.y)).toBeGreaterThan(0);
   });
 
   it("ensures every level pattern edge references valid level nodes", () => {
