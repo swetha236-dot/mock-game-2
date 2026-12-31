@@ -1,5 +1,11 @@
 import Phaser from "phaser";
-import { getGameSession, getGameStateManager } from "../core/GameServices";
+import { getNextDifficultyId } from "../core/DifficultySystem";
+import {
+  getGameDifficulty,
+  getGameSession,
+  getGameStateManager,
+  setGameDifficulty,
+} from "../core/GameServices";
 import { createButton, type UiButton } from "../ui/createButton";
 import { drawBackdrop, drawBobbinEmblem } from "../ui/drawBackdrop";
 import { moveFocusIndex } from "../ui/navigation";
@@ -44,6 +50,28 @@ export class StartScene extends Phaser.Scene {
       buttons.forEach((button, index) => button.setFocused(index === focusIndex));
     };
 
+    let difficulty = getGameDifficulty(this.registry);
+    let difficultyButton: UiButton | undefined;
+
+    const cycleDifficulty = () => {
+      const nextId = getNextDifficultyId(difficulty.id);
+      setGameDifficulty(this.registry, nextId);
+      difficulty = getGameDifficulty(this.registry);
+      difficultyButton?.setLabel(`Difficulty: ${difficulty.label}`);
+    };
+
+    difficultyButton = createButton(this, {
+      x: CENTER_X,
+      y: 452,
+      width: 248,
+      height: 40,
+      label: `Difficulty: ${difficulty.label}`,
+      variant: "ghost",
+      fontSize: 14,
+      onClick: cycleDifficulty,
+      onHover: () => updateFocus(2),
+    });
+
     buttons.push(
       createButton(this, {
         x: CENTER_X,
@@ -57,7 +85,7 @@ export class StartScene extends Phaser.Scene {
       }),
       createButton(this, {
         x: CENTER_X,
-        y: 398,
+        y: 396,
         width: 248,
         height: 46,
         label: "How to Play",
@@ -65,12 +93,13 @@ export class StartScene extends Phaser.Scene {
         onClick: openInstructions,
         onHover: () => updateFocus(1),
       }),
+      difficultyButton,
     );
 
     updateFocus(0);
 
     this.add
-      .text(CENTER_X, GAME_HEIGHT - 36, "Up/Down: Navigate  ·  Enter: Select  ·  H: Instructions", UI_TEXT.caption)
+      .text(CENTER_X, GAME_HEIGHT - 36, "Up/Down: Navigate  ·  Enter: Select  ·  H: Instructions  ·  D: Difficulty", UI_TEXT.caption)
       .setOrigin(0.5);
 
     const keyboard = this.input.keyboard;
@@ -89,6 +118,7 @@ export class StartScene extends Phaser.Scene {
     const enterKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER);
     const spaceKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     const hKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.H);
+    const dKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D);
 
     upKey.on("down", onUp);
     wKey.on("down", onUp);
@@ -97,6 +127,7 @@ export class StartScene extends Phaser.Scene {
     enterKey.on("down", onSelect);
     spaceKey.on("down", onSelect);
     hKey.once("down", openInstructions);
+    dKey.on("down", cycleDifficulty);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       upKey.off("down", onUp);
@@ -106,6 +137,7 @@ export class StartScene extends Phaser.Scene {
       enterKey.off("down", onSelect);
       spaceKey.off("down", onSelect);
       hKey.off("down", openInstructions);
+      dKey.off("down", cycleDifficulty);
     });
   }
 }

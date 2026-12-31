@@ -4,7 +4,8 @@ import { BobbinSystem } from "../bobbin/BobbinSystem";
 import { evaluateSeamPattern, type SeamPatternProgress } from "../bobbin/SeamPatterns";
 import { SpoolManager, type SpoolSnapshot } from "../bobbin/SpoolManager";
 import { SANCTUM_BOUNDS, type BobbinSnapshot } from "../bobbin/types";
-import { getGameSession, getGameStateManager } from "../core/GameServices";
+import { applyDifficultyToLevel } from "../core/DifficultySystem";
+import { getGameDifficulty, getGameSession, getGameStateManager } from "../core/GameServices";
 import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { PlayerInputController } from "../input/PlayerInputController";
@@ -639,7 +640,9 @@ export class GameplayScene extends Phaser.Scene {
   }
 
   private loadLevel(index: number): void {
-    const level = getLevelByIndex(index);
+    const baseLevel = getLevelByIndex(index);
+    const difficulty = getGameDifficulty(this.registry);
+    const level = applyDifficultyToLevel(baseLevel, difficulty);
     this.currentLevel = level;
     this.livesLostInLevel = 0;
     this.lastWoundDistance = 0;
@@ -667,7 +670,7 @@ export class GameplayScene extends Phaser.Scene {
     this.spoutSystem = new SandSpoutSystem(SANCTUM_BOUNDS, level.spouts);
     this.sentrySystem = new SentrySystem(level.sentries);
     this.windSystem = new DesertWindSystem(level.wind);
-    this.levelText?.setText(`LVL ${level.number} · ${level.name.toUpperCase()}`);
+    this.levelText?.setText(`LVL ${level.number} · ${level.name.toUpperCase()} (${difficulty.label.toUpperCase()})`);
   }
 
   private drawPointerReticle(elapsed: number): void {
