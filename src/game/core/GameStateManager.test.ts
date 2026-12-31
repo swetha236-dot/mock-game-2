@@ -11,6 +11,8 @@ describe("GameStateManager", () => {
     states.transitionTo("playing");
     states.transitionTo("paused");
     states.transitionTo("playing");
+    states.transitionTo("victory");
+    states.transitionTo("playing");
     states.transitionTo("game-over");
     states.transitionTo("playing");
     states.transitionTo("game-over");

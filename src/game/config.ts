@@ -7,6 +7,7 @@ import { GameplayScene } from "./scenes/GameplayScene";
 import { InstructionsScene } from "./scenes/InstructionsScene";
 import { PauseScene } from "./scenes/PauseScene";
 import { StartScene } from "./scenes/StartScene";
+import { VictoryScene } from "./scenes/VictoryScene";
 
 export const gameConfig: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -17,7 +18,7 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  scene: [StartScene, InstructionsScene, GameplayScene, PauseScene, GameOverScene],
+  scene: [StartScene, InstructionsScene, GameplayScene, PauseScene, GameOverScene, VictoryScene],
   callbacks: {
     preBoot: (game) => {
       game.registry.set(GAME_STATE_MANAGER_KEY, new GameStateManager());

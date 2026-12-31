@@ -9,7 +9,7 @@ import { getGameDifficulty, getGameSession, getGameStateManager } from "../core/
 import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { PlayerInputController } from "../input/PlayerInputController";
-import { getLevelByIndex, type LevelDefinition } from "../levels/levels";
+import { getLevelByIndex, LEVELS, type LevelDefinition } from "../levels/levels";
 import { validateLevelCompletion, type LevelValidationResult } from "../levels/LevelValidator";
 import { DesertWindRenderer } from "../world/DesertWindRenderer";
 import { DesertWindSystem, type WindSnapshot } from "../world/DesertWindSystem";
@@ -366,10 +366,19 @@ export class GameplayScene extends Phaser.Scene {
     const pauseKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.P);
     const escKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     const fpsKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
+    const restartKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
     const spaceKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     const interactKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
     const cancelKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.X);
     const loseLifeKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L);
+
+    const instantRestart = () => {
+      if (stateManager.currentState !== "playing") {
+        return;
+      }
+      session.reset();
+      this.scene.restart();
+    };
 
     const toggleTelemetry = () => {
       this.showTelemetry = !this.showTelemetry;
@@ -429,6 +438,7 @@ export class GameplayScene extends Phaser.Scene {
     pauseKey.on("down", pauseGame);
     escKey.on("down", pauseGame);
     fpsKey.on("down", toggleTelemetry);
+    restartKey.on("down", instantRestart);
     spaceKey.on("down", handleThreadAction);
     interactKey.on("down", handleThreadAction);
     cancelKey.on("down", cancelThread);
@@ -441,6 +451,7 @@ export class GameplayScene extends Phaser.Scene {
       pauseKey.off("down", pauseGame);
       escKey.off("down", pauseGame);
       fpsKey.off("down", toggleTelemetry);
+      restartKey.off("down", instantRestart);
       spaceKey.off("down", handleThreadAction);
       interactKey.off("down", handleThreadAction);
       cancelKey.off("down", cancelThread);
@@ -686,6 +697,16 @@ export class GameplayScene extends Phaser.Scene {
     this.transitionOverlay?.destroy();
     this.transitionOverlay = undefined;
     this.transitionTimer = 0;
+
+    if (this.currentLevelIndex + 1 >= LEVELS.length) {
+      const stateManager = getGameStateManager(this.registry);
+      if (stateManager.currentState === "playing") {
+        stateManager.transitionTo("victory");
+        this.scene.start("victory");
+      }
+      return;
+    }
+
     this.completionBannerTimer = 2.0;
     this.currentLevelIndex += 1;
     this.loadLevel(this.currentLevelIndex);
