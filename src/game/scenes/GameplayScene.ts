@@ -9,6 +9,7 @@ import type { GameSessionSnapshot } from "../core/GameSession";
 import { CanvasRenderLayer } from "../engine/CanvasRenderLayer";
 import { PlayerInputController } from "../input/PlayerInputController";
 import { getLevelByIndex, type LevelDefinition } from "../levels/levels";
+import { validateLevelCompletion, type LevelValidationResult } from "../levels/LevelValidator";
 import { SandSpoutRenderer } from "../world/SandSpoutRenderer";
 import { SandSpoutSystem } from "../world/SandSpoutSystem";
 import { createButton } from "../ui/createButton";
@@ -54,6 +55,9 @@ export class GameplayScene extends Phaser.Scene {
   private hazardBannerText = "";
   private lastWoundDistance = 0;
   private depletionBannerTimer = 0;
+  private livesLostInLevel = 0;
+  private transitionTimer = 0;
+  private transitionOverlay?: Phaser.GameObjects.Container;
   private completionBannerTimer = 0;
   private lastCompletedName = "";
   private moveKeys?: MoveKeys;
@@ -187,6 +191,8 @@ export class GameplayScene extends Phaser.Scene {
 
     // Initialize Level 1 (calm introductory single-screen puzzle, no active desert winds).
     this.currentLevelIndex = 0;
+    this.livesLostInLevel = 0;
+    this.transitionTimer = 0;
     this.completionBannerTimer = 0;
     this.depletionBannerTimer = 0;
     this.hazardBannerTimer = 0;
@@ -255,6 +261,11 @@ export class GameplayScene extends Phaser.Scene {
     };
 
     const handleThreadAction = () => {
+      if (this.transitionTimer > 0) {
+        this.advanceToNextLevel();
+        return;
+      }
+
       const result = this.bobbinSystem?.triggerThreadAction();
       if (!result) {
         return;
@@ -272,17 +283,18 @@ export class GameplayScene extends Phaser.Scene {
 
         const activePattern = this.currentLevel.pattern;
         const progress = evaluateSeamPattern(activePattern, this.bobbinSystem?.getLinks() ?? []);
-        if (progress.isComplete) {
-          this.lastCompletedName = `${this.currentLevel.name} (${activePattern.name})`;
-          this.completionBannerTimer = 2.6;
-          session.awardPoints(activePattern.bonusPoints);
-
+        if (progress.isComplete && this.spoolManager) {
+          const validation = validateLevelCompletion({
+            level: this.currentLevel,
+            patternProgress: progress,
+            spool: this.spoolManager.getSnapshot(),
+            livesLostInLevel: this.livesLostInLevel,
+          });
+          session.awardPoints(validation.bonusScore);
           for (const node of this.bobbinSystem?.getNodes() ?? []) {
             this.renderLayer?.emitBurst(node.x, node.y, UI_COLORS.accentGold, 14);
           }
-
-          this.currentLevelIndex += 1;
-          this.loadLevel(this.currentLevelIndex);
+          this.showLevelTransition(validation);
         }
       } else if (result.type === "cancelled") {
         const pos = this.bobbinSystem?.getSnapshot().position;
@@ -393,6 +405,8 @@ export class GameplayScene extends Phaser.Scene {
       this.inputController = undefined;
       this.pointerReticle?.destroy();
       this.pointerReticle = undefined;
+      this.transitionOverlay?.destroy();
+      this.transitionOverlay = undefined;
       this.spoutRenderer?.destroy();
       this.spoutRenderer = undefined;
       this.spoutSystem = undefined;
@@ -418,6 +432,17 @@ export class GameplayScene extends Phaser.Scene {
     }
     if (this.hazardBannerTimer > 0) {
       this.hazardBannerTimer = Math.max(0, this.hazardBannerTimer - dt);
+    }
+
+    if (this.transitionTimer > 0) {
+      this.transitionTimer = Math.max(0, this.transitionTimer - dt);
+      if (this.transitionTimer === 0) {
+        this.advanceToNextLevel();
+      }
+      if (telemetry && this.showTelemetry) {
+        this.telemetryText?.setText(`${telemetry.fps} FPS · ${telemetry.particleCount} pts`);
+      }
+      return;
     }
 
     if (this.spoutSystem && this.spoutRenderer) {
@@ -457,6 +482,7 @@ export class GameplayScene extends Phaser.Scene {
             this.renderLayer?.emitBurst(event.spout.x, event.spout.y, UI_COLORS.accentRose, 22);
             this.hazardBannerText = "Hit by sand spout! -1 Life";
             this.hazardBannerTimer = 1.8;
+            this.livesLostInLevel += 1;
             getGameSession(this.registry).loseLife();
           } else if (event.type === "active-thread-cut") {
             this.bobbinSystem.cancelActiveThread();
@@ -489,6 +515,7 @@ export class GameplayScene extends Phaser.Scene {
             this.depletionBannerTimer = 2.0;
 
             const session = getGameSession(this.registry);
+            this.livesLostInLevel += 1;
             session.loseLife();
             if (!session.getSnapshot().isGameOver) {
               this.spoolManager.refill();
@@ -511,9 +538,72 @@ export class GameplayScene extends Phaser.Scene {
     }
   }
 
+  private showLevelTransition(validation: LevelValidationResult): void {
+    this.transitionOverlay?.destroy();
+    this.transitionTimer = 2.0;
+    this.lastCompletedName = `${this.currentLevel.name} (${this.currentLevel.pattern.name})`;
+
+    const nextLevel = getLevelByIndex(this.currentLevelIndex + 1);
+    const starsText = "★".repeat(validation.stars) + "☆".repeat(3 - validation.stars);
+
+    const container = this.add.container(CENTER_X, 286).setDepth(20);
+    const panel = this.add.graphics();
+    panel.fillStyle(UI_COLORS.bgPanel, 0.96);
+    panel.fillRoundedRect(-190, -88, 380, 176, 14);
+    panel.lineStyle(2, UI_COLORS.accentGold, 0.95);
+    panel.strokeRoundedRect(-190, -88, 380, 176, 14);
+
+    const title = this.add
+      .text(0, -48, `Level ${this.currentLevel.number} Complete`, {
+        color: UI_COLORS.textPrimary,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "24px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+
+    const stars = this.add
+      .text(0, -10, starsText, {
+        color: UI_COLORS.textGold,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "28px",
+      })
+      .setOrigin(0.5);
+
+    const bonus = this.add
+      .text(0, 26, `Bonus: +${validation.bonusScore} pts`, {
+        color: UI_COLORS.textTeal,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "15px",
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+
+    const nextHint = this.add
+      .text(0, 56, `Next: LVL ${nextLevel.number} · ${nextLevel.name} (Space to skip)`, {
+        color: UI_COLORS.textMuted,
+        fontFamily: UI_FONT_FAMILY,
+        fontSize: "12px",
+      })
+      .setOrigin(0.5);
+
+    container.add([panel, title, stars, bonus, nextHint]);
+    this.transitionOverlay = container;
+  }
+
+  private advanceToNextLevel(): void {
+    this.transitionOverlay?.destroy();
+    this.transitionOverlay = undefined;
+    this.transitionTimer = 0;
+    this.completionBannerTimer = 2.0;
+    this.currentLevelIndex += 1;
+    this.loadLevel(this.currentLevelIndex);
+  }
+
   private loadLevel(index: number): void {
     const level = getLevelByIndex(index);
     this.currentLevel = level;
+    this.livesLostInLevel = 0;
     this.lastWoundDistance = 0;
     this.inputController?.reset();
 
