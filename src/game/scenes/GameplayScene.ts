@@ -12,6 +12,8 @@ import { getLevelByIndex, type LevelDefinition } from "../levels/levels";
 import { validateLevelCompletion, type LevelValidationResult } from "../levels/LevelValidator";
 import { SandSpoutRenderer } from "../world/SandSpoutRenderer";
 import { SandSpoutSystem } from "../world/SandSpoutSystem";
+import { SentryRenderer } from "../world/SentryRenderer";
+import { SentrySystem } from "../world/SentrySystem";
 import { createButton } from "../ui/createButton";
 import { drawBackdrop, drawPanel } from "../ui/drawBackdrop";
 import { CENTER_X, GAME_HEIGHT, GAME_WIDTH, UI_COLORS, UI_FONT_FAMILY, UI_TEXT } from "../ui/theme";
@@ -51,6 +53,8 @@ export class GameplayScene extends Phaser.Scene {
   private spoolManager?: SpoolManager;
   private spoutSystem?: SandSpoutSystem;
   private spoutRenderer?: SandSpoutRenderer;
+  private sentrySystem?: SentrySystem;
+  private sentryRenderer?: SentryRenderer;
   private hazardBannerTimer = 0;
   private hazardBannerText = "";
   private lastWoundDistance = 0;
@@ -207,6 +211,7 @@ export class GameplayScene extends Phaser.Scene {
     this.pointerReticle = this.add.graphics().setDepth(5);
     this.input.mouse?.disableContextMenu();
     this.spoutRenderer = new SandSpoutRenderer(this, 7);
+    this.sentryRenderer = new SentryRenderer(this, 7);
     this.loadLevel(this.currentLevelIndex);
 
     // Background animation & particle layer (preview bobbin disabled).
@@ -273,12 +278,14 @@ export class GameplayScene extends Phaser.Scene {
 
       if (result.type === "anchored") {
         this.renderLayer?.emitBurst(result.node.x, result.node.y, UI_COLORS.accentTeal, 14);
+        this.sentrySystem?.emitSound(result.node.x, result.node.y, 130);
       } else if (result.type === "linked") {
         const midX = (result.from.x + result.to.x) / 2;
         const midY = (result.from.y + result.to.y) / 2;
         this.renderLayer?.emitBurst(result.from.x, result.from.y, UI_COLORS.accentGold, 12);
         this.renderLayer?.emitBurst(result.to.x, result.to.y, UI_COLORS.accentGold, 12);
         this.renderLayer?.emitBurst(midX, midY, UI_COLORS.accentTeal, 18);
+        this.sentrySystem?.emitSound(result.to.x, result.to.y, 165);
         session.awardPoints(25);
 
         const activePattern = this.currentLevel.pattern;
@@ -300,6 +307,7 @@ export class GameplayScene extends Phaser.Scene {
         const pos = this.bobbinSystem?.getSnapshot().position;
         if (pos) {
           this.renderLayer?.emitBurst(pos.x, pos.y, UI_COLORS.accentRose, 10);
+          this.sentrySystem?.emitSound(pos.x, pos.y, 140);
         }
       }
     };
@@ -410,6 +418,9 @@ export class GameplayScene extends Phaser.Scene {
       this.spoutRenderer?.destroy();
       this.spoutRenderer = undefined;
       this.spoutSystem = undefined;
+      this.sentryRenderer?.destroy();
+      this.sentryRenderer = undefined;
+      this.sentrySystem = undefined;
       this.spoolManager = undefined;
       this.spoolBar = undefined;
       this.levelText = undefined;
@@ -448,6 +459,20 @@ export class GameplayScene extends Phaser.Scene {
     if (this.spoutSystem && this.spoutRenderer) {
       this.spoutSystem.update(dt);
       this.spoutRenderer.render(this.spoutSystem.getSpouts());
+    }
+
+    if (this.sentrySystem && this.sentryRenderer && this.bobbinSystem) {
+      const pos = this.bobbinSystem.getSnapshot().position;
+      const caught = this.sentrySystem.update(dt, pos);
+      this.sentryRenderer.render(this.sentrySystem.getSentries(), this.sentrySystem.getRipples());
+      if (caught) {
+        this.bobbinSystem.cancelActiveThread();
+        this.renderLayer?.emitBurst(pos.x, pos.y, UI_COLORS.accentRose, 22);
+        this.hazardBannerText = "Caught by walkway sentry! -1 Life";
+        this.hazardBannerTimer = 1.8;
+        this.livesLostInLevel += 1;
+        getGameSession(this.registry).loseLife();
+      }
     }
 
     if (this.bobbinSystem && this.bobbinRenderer && this.moveKeys) {
@@ -627,6 +652,7 @@ export class GameplayScene extends Phaser.Scene {
     this.updateSpoolHud(this.spoolManager.getSnapshot());
 
     this.spoutSystem = new SandSpoutSystem(SANCTUM_BOUNDS, level.spouts);
+    this.sentrySystem = new SentrySystem(level.sentries);
     this.levelText?.setText(`LVL ${level.number} · ${level.name.toUpperCase()}`);
   }
 
